@@ -6,7 +6,6 @@ import {
   Headphones,
   Loader2,
   MessageSquare,
-  Play,
   RefreshCw,
   Search,
   Star,
@@ -233,60 +232,44 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               return (
                 <article
                   key={song.id}
-                  className="group bg-[#111114] border border-white/[0.08] hover:border-white/[0.18] rounded-xl overflow-hidden flex flex-col transition"
+                  onClick={() => onOpenSongPage(song, 'comments')}
+                  className="bg-[#111114] border border-white/[0.08] hover:border-white/30 rounded-xl overflow-hidden flex flex-col cursor-pointer transition-colors"
                 >
-                  {/* Square Album Cover -> Opens Song Page (with Soft 3D Studio) */}
-                  <div
-                    onClick={() => onOpenSongPage(song, 'comments')}
-                    className="relative aspect-square bg-[#09090b] overflow-hidden cursor-pointer"
-                  >
+                  {/* Square Album Cover / Centered Vinyl Disc (no zoom, no hover overlay) */}
+                  <div className="relative aspect-square bg-[#0d0d10] overflow-hidden">
                     {song.coverDataUrl ? (
                       <img
                         src={song.coverDataUrl}
                         alt={song.title}
-                        className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-300"
+                        className="w-full h-full object-cover"
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-zinc-700">
-                        <Disc3 className="w-12 h-12" />
+                        <Disc3 className="w-16 h-16" />
                       </div>
                     )}
 
-                    {/* Clean Minimal Badges (Genre + Audio OGG only — no BPM clutter) */}
+                    {/* Minimal Corner Badges (Genre + OGG Audio) */}
                     <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1 pointer-events-none">
                       <span className="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-medium text-zinc-200">
                         {song.genre}
                       </span>
-                      <div className="flex items-center gap-1">
-                        {song.media?.songUrl && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-emerald-400/30 text-[10px] font-mono text-emerald-300">
-                            <FileAudio className="w-2.5 h-2.5" />
-                            {song.media.drumsUrl ? 'Stems' : 'OGG'}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Hover Preview Overlay */}
-                    <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-                      <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-100 text-zinc-950 text-xs font-semibold shadow-xl">
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        Ver música &amp; prévia 3D
-                      </div>
+                      {song.media?.songUrl && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-emerald-400/30 text-[10px] font-mono text-emerald-300">
+                          <FileAudio className="w-2.5 h-2.5" />
+                          {song.media.drumsUrl ? 'Stems' : 'OGG'}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  {/* Simplified Card Details */}
+                  {/* Clean Single Text Block + Metrics */}
                   <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <button
-                          onClick={() => onOpenSongPage(song, 'comments')}
-                          className="text-sm font-semibold text-zinc-100 hover:underline truncate text-left"
-                          title={song.title}
-                        >
+                        <h3 className="text-sm font-semibold text-zinc-100 truncate" title={song.title}>
                           {song.title}
-                        </button>
+                        </h3>
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#18181c] border border-white/[0.07] text-zinc-300 shrink-0">
                           {song.difficulty}
                         </span>
@@ -315,12 +298,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
 
                       {/* Community Metrics: Stars, Comments, Downloads */}
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.05] text-[11px] font-mono">
-                        <button
-                          type="button"
-                          onClick={() => onOpenSongPage(song, 'comments')}
-                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white transition"
-                          title="Nota da comunidade"
-                        >
+                        <span className="inline-flex items-center gap-1 text-zinc-300" title="Nota da comunidade">
                           <Star
                             className={`w-3.5 h-3.5 ${
                               song.ratingCount > 0 ? 'text-amber-400 fill-amber-400' : 'text-zinc-600'
@@ -332,18 +310,13 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                           {song.ratingCount > 0 && (
                             <span className="text-zinc-500">({song.ratingCount})</span>
                           )}
-                        </button>
+                        </span>
 
                         <div className="flex items-center gap-3 text-zinc-400">
-                          <button
-                            type="button"
-                            onClick={() => onOpenSongPage(song, 'comments')}
-                            className="inline-flex items-center gap-1 hover:text-zinc-100 transition"
-                            title="Comentários"
-                          >
+                          <span className="inline-flex items-center gap-1" title="Comentários">
                             <MessageSquare className="w-3 h-3" />
                             <span>{song.commentCount}</span>
-                          </button>
+                          </span>
                           <span className="inline-flex items-center gap-1" title="Downloads">
                             <Download className="w-3 h-3" />
                             <span>{song.downloads}</span>
@@ -352,30 +325,27 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Card Actions (No Studio or Delete buttons here — Studio is inside Song Page, Delete is in Profile Management!) */}
-                    <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
-                      <button
-                        onClick={() => onOpenSongPage(song, 'comments')}
-                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition"
-                      >
-                        <Play className="w-3 h-3 fill-current" />
-                        Abrir música
-                      </button>
+                    {/* Compact Utility Actions (Download ZIP + Quest 3 USB) */}
+                    <div
+                      className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <button
                         onClick={() => void handleDownloadCommunityZip(song)}
                         disabled={isBusy}
-                        className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200 text-[11px] font-medium transition disabled:opacity-40"
+                        className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200 text-[11px] font-medium transition disabled:opacity-40"
                         title="Baixar pacote .zip Paradiddle (sem login)"
                       >
                         {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                        .zip
+                        Baixar .zip
                       </button>
                       <button
                         onClick={() => onSendToQuestApp(song)}
-                        className="p-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 hover:text-white transition"
+                        className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 hover:text-white text-[11px] font-medium transition"
                         title="Enviar para o App Desktop (Meta Quest 3)"
                       >
                         <Usb className="w-3.5 h-3.5" />
+                        Quest 3
                       </button>
                     </div>
                   </div>

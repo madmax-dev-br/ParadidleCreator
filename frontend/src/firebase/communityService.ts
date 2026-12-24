@@ -367,8 +367,8 @@ export function compressCoverImage(file: File, maxSize = 400): Promise<string> {
   });
 }
 
-/** Generate a clean modern matte-vinyl album cover when no image is uploaded */
-export function generateCoverDataUrl(title: string, artist: string, bpm: number): string {
+/** Generate a clean centered matte-vinyl album disc (no text, no clipping) when no photo is uploaded */
+export function generateCoverDataUrl(title: string, _artist = '', _bpm = 120): string {
   const size = 400;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -381,45 +381,55 @@ export function generateCoverDataUrl(title: string, artist: string, bpm: number)
   const accents = ['#ff4d2e', '#f59e0b', '#10b981', '#38bdf8', '#a855f7', '#ec4899'];
   const accent = accents[Math.abs(hash) % accents.length];
 
-  ctx.fillStyle = '#111114';
+  // Matte dark sleeve background
+  ctx.fillStyle = '#0d0d10';
   ctx.fillRect(0, 0, size, size);
 
   const cx = size / 2;
-  const cy = size * 0.43;
-  for (let r = 132; r >= 48; r -= 14) {
+  const cy = size / 2;
+  const outerR = 144; // 56px margin on all 4 sides — never clips!
+
+  // Vinyl disc body
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.fillStyle = '#151519';
+  ctx.fill();
+
+  // Concentric matte vinyl grooves
+  for (let r = outerR - 14; r >= 54; r -= 14) {
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = r === 132 ? accent : 'rgba(255,255,255,0.08)';
-    ctx.lineWidth = r === 132 ? 3 : 1.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
   }
 
+  // Outer accent rim
   ctx.beginPath();
-  ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+  ctx.arc(cx, cy, outerR, 0, Math.PI * 2);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  // Center vinyl label
+  ctx.beginPath();
+  ctx.arc(cx, cy, 40, 0, Math.PI * 2);
   ctx.fillStyle = accent;
   ctx.fill();
 
   ctx.beginPath();
-  ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-  ctx.fillStyle = '#111114';
+  ctx.arc(cx, cy, 33, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Spindle hole
+  ctx.beginPath();
+  ctx.arc(cx, cy, 10, 0, Math.PI * 2);
+  ctx.fillStyle = '#0d0d10';
   ctx.fill();
 
-  ctx.fillStyle = '#09090b';
-  ctx.fillRect(0, 296, size, 104);
-  ctx.fillStyle = accent;
-  ctx.fillRect(0, 296, size, 2);
-
-  ctx.fillStyle = '#f4f4f5';
-  ctx.font = '700 23px Inter, system-ui, sans-serif';
-  const shortTitle = title.length > 24 ? `${title.slice(0, 23)}…` : title || 'Untitled';
-  ctx.fillText(shortTitle, 24, 340);
-
-  ctx.fillStyle = '#a1a1aa';
-  ctx.font = '500 16px Inter, system-ui, sans-serif';
-  const shortArtist = artist.length > 30 ? `${artist.slice(0, 29)}…` : artist || 'Unknown Artist';
-  ctx.fillText(shortArtist, 24, 370);
-
-  return canvas.toDataURL('image/jpeg', 0.85);
+  return canvas.toDataURL('image/jpeg', 0.88);
 }
 
 /** Convert dataURL to raw bytes */

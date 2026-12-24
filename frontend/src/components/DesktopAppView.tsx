@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Cable,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   FolderArchive,
@@ -11,17 +13,74 @@ import {
   FolderSync,
   HardDriveDownload,
   Laptop,
+  Maximize2,
   ShieldCheck,
   Usb,
+  X,
 } from 'lucide-react';
 
 const RELEASES_URL = 'https://github.com/madmax-dev-br/paradiddle-studio/releases/latest';
+const BASE_URL = import.meta.env.BASE_URL || './';
+
+interface AppScreenshotItem {
+  id: string;
+  badge: string;
+  title: string;
+  description: string;
+  src: string;
+  alt: string;
+}
+
+const APP_SCREENSHOTS: AppScreenshotItem[] = [
+  {
+    id: 'community',
+    badge: 'Comunidade · 1 clique',
+    title: 'Catálogo ao vivo e envio USB automático',
+    description:
+      'Detecta o Meta Quest 3 assim que você pluga o cabo USB-C, exibe o catálogo da comunidade e envia partitura, áudio OGG e capa em 1 clique.',
+    src: `${BASE_URL}screenshots/quest-sync-community.webp`,
+    alt: 'Print do Paradiddle Studio Quest 3 Sync na aba Comunidade com o headset conectado via USB',
+  },
+  {
+    id: 'local',
+    badge: 'Drag & Drop · USB ou PCVR',
+    title: 'Arraste .zip, pasta ou .rlrr direto no app',
+    description:
+      'Exportou uma música do Studio 3D ou baixou um pacote .zip? Solte na área de envio para instalar no Quest 3 ou na pasta PCVR.',
+    src: `${BASE_URL}screenshots/quest-sync-local.webp`,
+    alt: 'Print da aba Enviar ZIP / Pasta no Paradiddle Studio Quest 3 Sync',
+  },
+  {
+    id: 'installed',
+    badge: 'Headset Manager',
+    title: 'Gerencie as músicas instaladas no Quest 3',
+    description:
+      'Liste todas as pastas dentro de /sdcard/Paradiddle/Songs em tempo real e remova faixas do headset sem precisar navegar por arquivos manualmente.',
+    src: `${BASE_URL}screenshots/quest-sync-installed.webp`,
+    alt: 'Print da aba Instaladas no Quest 3 listando músicas em /sdcard/Paradiddle/Songs',
+  },
+];
 
 type InstallMethod = 'app' | 'manual';
 
 export const DesktopAppView: React.FC = () => {
   const [method, setMethod] = useState<InstallMethod>('app');
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const [activeShotIdx, setActiveShotIdx] = useState<number>(0);
+  const [lightboxOpen, setLightboxOpen] = useState<boolean>(false);
+
+  const activeShot = APP_SCREENSHOTS[activeShotIdx] ?? APP_SCREENSHOTS[0];
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+      else if (e.key === 'ArrowRight') setActiveShotIdx((i) => (i + 1) % APP_SCREENSHOTS.length);
+      else if (e.key === 'ArrowLeft') setActiveShotIdx((i) => (i - 1 + APP_SCREENSHOTS.length) % APP_SCREENSHOTS.length);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxOpen]);
 
   const copyPath = (id: string, value: string) => {
     void navigator.clipboard.writeText(value);
@@ -130,6 +189,120 @@ export const DesktopAppView: React.FC = () => {
                     </a>
                   </div>
                 ))}
+              </div>
+            </section>
+
+            {/* App Screenshots & Features Showcase */}
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                  Veja o App Quest 3 Sync por dentro
+                </h2>
+                <span className="text-[11px] text-zinc-500">
+                  Clique nos recursos abaixo ou na imagem para ampliar
+                </span>
+              </div>
+
+              {/* Main Featured Screenshot */}
+              <div className="rounded-xl bg-[#111114] border border-white/[0.09] overflow-hidden shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(true)}
+                  className="group relative block w-full bg-[#09090b] text-left focus:outline-none"
+                  title="Clique para ampliar em tela cheia"
+                >
+                  <img
+                    src={activeShot.src}
+                    alt={activeShot.alt}
+                    className="w-full h-auto block select-none"
+                    loading="eager"
+                  />
+                  <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/75 border border-white/15 text-[11px] font-medium text-zinc-200 opacity-85 group-hover:opacity-100 transition">
+                    <Maximize2 className="w-3 h-3" />
+                    Ampliar
+                  </span>
+                </button>
+                <div className="px-4 py-3 border-t border-white/[0.07] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#ff4d2e]/15 text-[#ff7961] border border-[#ff4d2e]/25">
+                        {activeShot.badge}
+                      </span>
+                      <span className="text-xs font-semibold text-zinc-100 truncate">
+                        {activeShot.title}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                      {activeShot.description}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setActiveShotIdx((i) => (i - 1 + APP_SCREENSHOTS.length) % APP_SCREENSHOTS.length)
+                      }
+                      className="p-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 transition"
+                      title="Print anterior"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <span className="text-[11px] font-mono tabular-nums text-zinc-500 px-1">
+                      {activeShotIdx + 1}/{APP_SCREENSHOTS.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveShotIdx((i) => (i + 1) % APP_SCREENSHOTS.length)}
+                      className="p-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 transition"
+                      title="Próximo print"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 3 Feature Selector Thumbnails */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                {APP_SCREENSHOTS.map((shot, idx) => {
+                  const isActive = idx === activeShotIdx;
+                  return (
+                    <button
+                      key={shot.id}
+                      type="button"
+                      onClick={() => setActiveShotIdx(idx)}
+                      className={`text-left rounded-xl bg-[#111114] border overflow-hidden transition flex flex-col ${
+                        isActive
+                          ? 'border-[#ff4d2e]/70 ring-1 ring-[#ff4d2e]/25'
+                          : 'border-white/[0.08] hover:border-white/25'
+                      }`}
+                    >
+                      <div className="aspect-[16/9.4] w-full bg-[#09090b] overflow-hidden border-b border-white/[0.06]">
+                        <img
+                          src={shot.src}
+                          alt={shot.alt}
+                          className="w-full h-full object-cover object-top"
+                          loading="lazy"
+                        />
+                      </div>
+                      <div className="p-3.5 space-y-1 flex-1">
+                        <div className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">
+                          {shot.badge}
+                        </div>
+                        <div
+                          className={`text-xs font-semibold ${
+                            isActive ? 'text-zinc-100' : 'text-zinc-300'
+                          }`}
+                        >
+                          {shot.title}
+                        </div>
+                        <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-2">
+                          {shot.description}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </section>
 
@@ -338,6 +511,71 @@ export const DesktopAppView: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Full-Screen Screenshot Lightbox */}
+      {lightboxOpen && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/88 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+          onClick={() => setLightboxOpen(false)}
+        >
+          <div
+            className="w-full max-w-5xl bg-[#111114] border border-white/[0.12] rounded-xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-white/[0.08] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#ff4d2e]/15 text-[#ff7961] border border-[#ff4d2e]/25 shrink-0">
+                  {activeShot.badge}
+                </span>
+                <span className="text-xs font-semibold text-zinc-100 truncate">
+                  {activeShot.title}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveShotIdx((i) => (i - 1 + APP_SCREENSHOTS.length) % APP_SCREENSHOTS.length)
+                  }
+                  className="p-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200"
+                  title="Print anterior"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-[11px] font-mono tabular-nums text-zinc-400 px-1">
+                  {activeShotIdx + 1}/{APP_SCREENSHOTS.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setActiveShotIdx((i) => (i + 1) % APP_SCREENSHOTS.length)}
+                  className="p-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200"
+                  title="Próximo print"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightboxOpen(false)}
+                  className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] ml-1"
+                  title="Fechar (Esc)"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-[#09090b]">
+              <img
+                src={activeShot.src}
+                alt={activeShot.alt}
+                className="w-full h-auto max-h-[75vh] object-contain mx-auto"
+              />
+            </div>
+            <div className="px-4 py-3 border-t border-white/[0.08] text-xs text-zinc-400">
+              {activeShot.description}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

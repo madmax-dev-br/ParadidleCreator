@@ -133,7 +133,7 @@ export const QuestAppLaunchModal: React.FC<QuestAppLaunchModalProps> = ({
               }}
               className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition shrink-0"
             >
-              Ver guia (1 min)
+              Guia (App ou Manual)
             </button>
           </div>
 

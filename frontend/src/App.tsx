@@ -1,18 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Compass,
+  Cpu,
   Download,
+  Drum,
   Globe,
+  HardDriveDownload,
   History,
-  Laptop,
   Loader2,
   Lock,
   LogIn,
   LogOut,
-  Plug,
-  Sliders,
+  PanelLeftClose,
+  PanelLeftOpen,
   Upload,
-  User as UserIcon,
-  Users,
+  UserCircle2,
   X,
   Youtube,
 } from 'lucide-react';
@@ -77,7 +79,7 @@ function parseHashRoute(): { route: AppRoute; songId: string | null; communitySo
   if (raw === 'profile' || raw === 'perfil' || raw === 'my-songs' || raw === 'minhas-musicas') {
     return { route: 'profile', songId: null, communitySongId: null };
   }
-  if (raw === 'desktop' || raw === 'quest' || raw === 'app') {
+  if (raw === 'desktop' || raw === 'quest' || raw === 'app' || raw === 'install' || raw === 'instalar') {
     return { route: 'desktop', songId: null, communitySongId: null };
   }
   if (raw === 'mcp' || raw === 'api' || raw === 'api-keys') {
@@ -114,6 +116,9 @@ export default function App() {
 
   const [user, setUser] = useState<User | null>(null);
   const [, setProfileVersionTick] = useState(0);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => initialParsed.route === 'studio' || (typeof window !== 'undefined' && window.innerWidth < 900),
+  );
   const [authOpen, setAuthOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingPublishAfterAuth, setPendingPublishAfterAuth] = useState(false);
@@ -262,6 +267,9 @@ export default function App() {
         setSelectedSongPageId(null);
         setSelectedSongPageMeta(null);
       }
+    }
+    if (nextRoute === 'studio') {
+      setSidebarCollapsed(true);
     }
     setRoute(nextRoute);
   }, []);
@@ -935,105 +943,164 @@ export default function App() {
     });
   };
 
-  return (
-    <div className="h-screen w-screen flex flex-col bg-[#09090b] text-zinc-100 overflow-hidden">
-      {/* Primary Global Navigation Bar (48px) */}
-      <header className="h-12 px-4 flex items-center justify-between gap-3 bg-[#111114] border-b border-white/[0.07] shrink-0 z-30">
-        {/* Left: Paradiddle Studio Brand + Main Routes */}
-        <div className="flex items-center gap-5 min-w-0">
-          <button
-            onClick={() => navigate('community')}
-            className="flex items-center gap-2 shrink-0 text-left"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="text-zinc-100">
-              <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="1.75" />
-              <circle cx="12" cy="12" r="3.5" fill="#ff4d2e" />
-              <path
-                d="M5.5 6.5L18.5 17.5M18.5 6.5L5.5 17.5"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-                opacity="0.45"
-              />
-            </svg>
-            <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
-              Paradiddle <span className="text-zinc-500 font-normal">Studio</span>
-            </span>
-          </button>
+  const isEditingOwnSong = Boolean(
+    route === 'studio' && editingSong && user && editingSong.authorUid === user.uid,
+  );
 
-          <nav className="flex items-center gap-1 bg-[#09090b] border border-white/[0.07] rounded-md p-0.5">
+  return (
+    <div className="h-screen w-screen flex bg-[#09090b] text-zinc-100 overflow-hidden">
+      {/* Left Navigation Sidebar (Collapsible Icon Rail <-> Expanded Pro Sidebar) */}
+      <aside
+        className={`h-full shrink-0 bg-[#111114] border-r border-white/[0.07] flex flex-col justify-between transition-[width] duration-200 z-30 ${
+          sidebarCollapsed ? 'w-[60px]' : 'w-[216px]'
+        }`}
+      >
+        <div className="flex flex-col min-h-0">
+          {/* Brand Header + Collapse Toggle */}
+          <div
+            className={`h-12 flex items-center border-b border-white/[0.07] shrink-0 ${
+              sidebarCollapsed ? 'justify-center px-1.5' : 'justify-between px-3.5'
+            }`}
+          >
+            {!sidebarCollapsed && (
+              <button
+                onClick={() => navigate('community')}
+                className="flex items-center gap-2 min-w-0 text-left"
+              >
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="text-zinc-100 shrink-0">
+                  <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="1.75" />
+                  <circle cx="12" cy="12" r="3.5" fill="#ff4d2e" />
+                  <path
+                    d="M5.5 6.5L18.5 17.5M18.5 6.5L5.5 17.5"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    opacity="0.45"
+                  />
+                </svg>
+                <span className="text-[13px] font-semibold tracking-tight text-zinc-100 truncate">
+                  Paradiddle <span className="text-zinc-500 font-normal">Studio</span>
+                </span>
+              </button>
+            )}
+
+            <button
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+              title={sidebarCollapsed ? 'Expandir menu lateral' : 'Recolher menu lateral'}
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+
+          {/* Primary Publish / Save Version Action */}
+          <div className="p-2.5 border-b border-white/[0.06]">
+            <button
+              onClick={handleRequestPublish}
+              title={isEditingOwnSong && editingSong ? `Salvar v${editingSong.version + 1}` : 'Publicar música'}
+              className={`w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition ${
+                sidebarCollapsed ? 'px-0' : 'px-3'
+              }`}
+            >
+              {isEditingOwnSong && editingSong ? (
+                <>
+                  <History className="w-4 h-4 shrink-0" />
+                  {!sidebarCollapsed && <span>Salvar v{editingSong.version + 1}</span>}
+                </>
+              ) : (
+                <>
+                  <Globe className="w-4 h-4 shrink-0" />
+                  {!sidebarCollapsed && <span>Publicar música</span>}
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Sidebar Menu Items */}
+          <nav className="p-2 space-y-1">
             {(
               [
-                ['community', 'Comunidade', Users],
-                ['profile', 'Meu Perfil', UserIcon],
-                ['studio', 'Studio 3D', Sliders],
-                ['desktop', 'App Quest 3', Laptop],
-                ['mcp', 'MCP / API', Plug],
+                ['community', 'Comunidade', Compass],
+                ['studio', 'Studio 3D', Drum],
+                ['desktop', 'Instalar Quest 3', HardDriveDownload],
+                ['mcp', 'MCP / API', Cpu],
+                ['profile', 'Meu Perfil', UserCircle2],
               ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                onClick={() => navigate(id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition ${
-                  route === id
-                    ? 'bg-zinc-100 text-zinc-950 font-semibold'
-                    : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{label}</span>
-              </button>
-            ))}
+            ).map(([id, label, Icon]) => {
+              const active = route === id;
+              return (
+                <button
+                  key={id}
+                  onClick={() => navigate(id)}
+                  title={label}
+                  className={`relative w-full flex items-center gap-2.5 rounded-lg text-xs transition ${
+                    sidebarCollapsed ? 'justify-center py-2.5 px-0' : 'px-3 py-2'
+                  } ${
+                    active
+                      ? 'bg-white/[0.09] text-zinc-100 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] font-medium'
+                  }`}
+                >
+                  {active && (
+                    <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r bg-[#ff4d2e]" />
+                  )}
+                  <Icon
+                    className={`w-[18px] h-[18px] shrink-0 ${
+                      active ? 'text-[#ff6448]' : 'text-zinc-400'
+                    }`}
+                  />
+                  {!sidebarCollapsed && <span className="truncate">{label}</span>}
+                </button>
+              );
+            })}
           </nav>
         </div>
 
-        {/* Right: Quick Publish (or Save New Version when editing own song in Studio) + Account */}
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={handleRequestPublish}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-[11px] font-semibold transition"
-          >
-            {route === 'studio' && editingSong && user && editingSong.authorUid === user.uid ? (
-              <>
-                <History className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Salvar v{editingSong.version + 1}</span>
-              </>
-            ) : (
-              <>
-                <Globe className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Publicar</span>
-              </>
-            )}
-          </button>
-
+        {/* Bottom Account Panel */}
+        <div className="p-2.5 border-t border-white/[0.07] shrink-0">
           {user ? (
-            <div className="flex items-center gap-1.5 pl-2 border-l border-white/[0.08]">
+            <div
+              className={`flex items-center gap-2 ${
+                sidebarCollapsed ? 'flex-col' : 'justify-between'
+              }`}
+            >
               <button
                 onClick={() => navigate('profile')}
-                className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-white/[0.06] transition"
+                className={`flex items-center gap-2.5 rounded-lg hover:bg-white/[0.06] transition min-w-0 ${
+                  sidebarCollapsed ? 'p-1 justify-center' : 'p-1.5 flex-1 text-left'
+                }`}
                 title="Abrir meu perfil e gerenciar minhas músicas"
               >
                 {user.photoURL ? (
                   <img
                     src={user.photoURL}
                     alt={user.displayName || 'Avatar'}
-                    className="w-6 h-6 rounded-full border border-white/15 object-cover"
+                    className="w-7 h-7 rounded-full border border-white/15 object-cover shrink-0"
                   />
                 ) : (
-                  <div className="w-6 h-6 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-[10px] font-semibold text-zinc-200">
+                  <div className="w-7 h-7 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-[11px] font-semibold text-zinc-200 shrink-0">
                     {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
                   </div>
                 )}
-                <span className="hidden md:inline text-[11px] text-zinc-200 max-w-[120px] truncate font-medium">
-                  {user.displayName || user.email?.split('@')[0]}
-                </span>
+                {!sidebarCollapsed && (
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-zinc-100 truncate">
+                      {user.displayName || user.email?.split('@')[0]}
+                    </div>
+                    <div className="text-[10px] text-zinc-500 truncate">Meu perfil</div>
+                  </div>
+                )}
               </button>
               <button
                 onClick={() => void signOut(auth)}
-                className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.06]"
+                className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.06] shrink-0"
                 title="Sair da conta"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4" />
               </button>
             </div>
           ) : (
@@ -1043,14 +1110,20 @@ export default function App() {
                 setPendingPublishAfterAuth(false);
                 setAuthOpen(true);
               }}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-[11px] font-medium transition"
+              title="Entrar na conta"
+              className={`w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-xs font-medium transition ${
+                sidebarCollapsed ? 'px-0' : 'px-3'
+              }`}
             >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Entrar</span>
+              <LogIn className="w-4 h-4 shrink-0" />
+              {!sidebarCollapsed && <span>Entrar</span>}
             </button>
           )}
         </div>
-      </header>
+      </aside>
+
+      {/* Main Content Shell */}
+      <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
 
       {/* ROUTE 1: COMMUNITY HUB & IN-TAB SONG PAGE (WITH EMBEDDED SOFT 3D STUDIO) */}
       {route === 'community' && (
@@ -1267,6 +1340,8 @@ export default function App() {
       )}
 
       {/* Modals */}
+      </main>
+
       <AuthModal
         isOpen={authOpen}
         onClose={() => {

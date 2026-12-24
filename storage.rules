@@ -68,6 +68,12 @@ service firebase.storage {
       allow update, delete: if false;
     }
 
+    // Public profile avatars written EXCLUSIVELY by the moderated updateUserProfile Cloud Function (Admin SDK)
+    match /avatars/{fileName} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     // Default deny fallback
     match /{allPaths=**} {
       allow read, write: if false;

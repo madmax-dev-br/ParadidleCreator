@@ -12,7 +12,6 @@ import {
   HardDriveDownload,
   Laptop,
   ShieldCheck,
-  Terminal,
   Usb,
 } from 'lucide-react';
 
@@ -192,17 +191,6 @@ export const DesktopAppView: React.FC = () => {
                   <code>Documents/Paradiddle/Songs</code>.
                 </div>
               </div>
-            </section>
-
-            {/* Dev Quick Run */}
-            <section className="rounded-xl bg-[#111114] border border-white/[0.08] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs text-zinc-400">
-                <Terminal className="w-4 h-4 text-zinc-300 shrink-0" />
-                <span>Prefere rodar o app desktop direto do código-fonte?</span>
-              </div>
-              <code className="text-[11px] font-mono bg-[#09090b] border border-white/[0.07] px-3 py-1.5 rounded text-zinc-200">
-                cd desktop &amp;&amp; npm install &amp;&amp; npm start
-              </code>
             </section>
           </div>
         ) : (

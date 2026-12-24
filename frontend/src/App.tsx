@@ -9,11 +9,7 @@ import {
   Lock,
   LogIn,
   LogOut,
-  Pause,
-  Play,
-  RotateCcw,
   Sliders,
-  Square,
   Upload,
   Users,
   X,
@@ -85,13 +81,6 @@ function parseHashRoute(): { route: AppRoute; songId: string | null } {
     return { route: 'studio', songId: null };
   }
   return { route: 'community', songId: null };
-}
-
-function formatTime(sec: number): string {
-  const s = Math.max(0, sec);
-  const mins = Math.floor(s / 60);
-  const rem = s % 60;
-  return `${String(mins).padStart(2, '0')}:${rem.toFixed(2).padStart(5, '0')}`;
 }
 
 const INITIAL_SCORE: PlayScoreState = {
@@ -1033,73 +1022,6 @@ export default function App() {
               )}
             </div>
 
-            {/* Transport Cluster */}
-            <div className="flex items-center gap-2">
-              <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 gap-0.5">
-                <button
-                  onClick={() => seekTo(0)}
-                  className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
-                  title="Voltar ao início"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={togglePlay}
-                  disabled={stemsLoading}
-                  className={`px-3 py-1 rounded flex items-center gap-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
-                    isPlaying
-                      ? 'bg-[#ff4d2e] text-white'
-                      : 'bg-zinc-100 text-zinc-950 hover:bg-white'
-                  }`}
-                  title="Play / Pause (Espaço ou P)"
-                >
-                  {isPlaying ? <Pause className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
-                  <span className="hidden sm:inline">{isPlaying ? 'Pausar' : 'Tocar'}</span>
-                </button>
-                <button
-                  onClick={stopPlayback}
-                  className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
-                  title="Parar"
-                >
-                  <Square className="w-3 h-3 fill-current" />
-                </button>
-              </div>
-
-              <div className="hidden lg:flex items-center bg-[#09090b] border border-white/[0.08] rounded-md px-2 py-1 font-mono tabular-nums text-[11px] text-zinc-200">
-                <span>{formatTime(displayTime)}</span>
-                <span className="text-zinc-600 mx-1">/</span>
-                <span className="text-zinc-500">{formatTime(project.metadata.length)}</span>
-              </div>
-
-              <select
-                value={playbackRate}
-                onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
-                className="hidden sm:block bg-[#09090b] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] font-mono text-zinc-300 focus:outline-none"
-                title="Velocidade"
-              >
-                <option value={0.5}>0.50×</option>
-                <option value={0.75}>0.75×</option>
-                <option value={0.9}>0.90×</option>
-                <option value={1.0}>1.00×</option>
-                <option value={1.15}>1.15×</option>
-                <option value={1.25}>1.25×</option>
-              </select>
-
-              <div className="hidden xl:flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5">
-                {(['Easy', 'Medium', 'Hard', 'Expert'] as DifficultyName[]).map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setDifficulty(d)}
-                    className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                      difficulty === d ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
-                    }`}
-                  >
-                    {d}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {/* Studio File Actions */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
@@ -1143,6 +1065,16 @@ export default function App() {
                   visualTimeRef={visualTimeRef}
                   hitNoteIdsRef={hitNoteIdsRef}
                   isPlaying={isPlaying}
+                  displayTime={displayTime}
+                  duration={project.metadata.length}
+                  stemsLoading={stemsLoading}
+                  playbackRate={playbackRate}
+                  difficulty={difficulty}
+                  onSeekStart={() => seekTo(0)}
+                  onTogglePlay={togglePlay}
+                  onStop={stopPlayback}
+                  onChangePlaybackRate={setPlaybackRate}
+                  onChangeDifficulty={setDifficulty}
                   playMode={playMode}
                   onTogglePlayMode={handleTogglePlayMode}
                   onPadHit={handleUserPadHit}

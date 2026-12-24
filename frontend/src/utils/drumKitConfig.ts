@@ -275,7 +275,7 @@ export const TIMELINE_LANES: CanonicalDrumId[] = [
 ];
 
 export const DEFAULT_TRANSCRIPTION_OPTIONS: TranscriptionOptions = {
-  model: 'htdemucs',
+  model: 'htdemucs_ft',
   thresholds: {
     kick: 0.22,
     snare: 0.24,

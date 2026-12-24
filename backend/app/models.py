@@ -44,7 +44,7 @@ class ThresholdSettings(BaseModel):
 
 
 class TranscriptionOptions(BaseModel):
-    model: Literal["htdemucs", "htdemucs_ft"] = "htdemucs"
+    model: Literal["htdemucs", "htdemucs_ft"] = "htdemucs_ft"
     thresholds: ThresholdSettings = Field(default_factory=ThresholdSettings)
     quantize_subdivision: Literal[0, 8, 16, 32] = 0
     quantize_strength: float = Field(default=0.65, ge=0.0, le=1.0)

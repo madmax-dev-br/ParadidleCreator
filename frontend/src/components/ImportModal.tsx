@@ -49,7 +49,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
-  const [model, setModel] = useState<'htdemucs' | 'htdemucs_ft'>('htdemucs');
+  const [model, setModel] = useState<'htdemucs' | 'htdemucs_ft'>('htdemucs_ft');
   const [preferBrowserNeural, setPreferBrowserNeural] = useState(false);
   const [quantize, setQuantize] = useState<0 | 8 | 16>(0);
   const [splitToms, setSplitToms] = useState(true);
@@ -467,21 +467,6 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                         type="button"
                         onClick={() => {
                           setPreferBrowserNeural(false);
-                          setModel('htdemucs');
-                        }}
-                        className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
-                          !preferBrowserNeural && model === 'htdemucs'
-                            ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
-                            : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
-                        }`}
-                      >
-                        Demucs
-                        <div className="text-[9px] opacity-70 font-normal">Stems</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPreferBrowserNeural(false);
                           setModel('htdemucs_ft');
                         }}
                         className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
@@ -492,6 +477,21 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                       >
                         Demucs FT
                         <div className="text-[9px] opacity-70 font-normal">Ultra</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreferBrowserNeural(false);
+                          setModel('htdemucs');
+                        }}
+                        className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
+                          !preferBrowserNeural && model === 'htdemucs'
+                            ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                            : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
+                        }`}
+                      >
+                        Demucs
+                        <div className="text-[9px] opacity-70 font-normal">Stems</div>
                       </button>
                       <button
                         type="button"

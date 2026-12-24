@@ -25,7 +25,7 @@ def get_best_device() -> str:
     return "cpu"
 
 
-def get_demucs_model(model_name: str = "htdemucs"):
+def get_demucs_model(model_name: str = "htdemucs_ft"):
     from demucs.pretrained import get_model
 
     with _MODEL_LOCK:
@@ -137,7 +137,7 @@ def extract_waveform_peaks(wav_path: Path, peaks_per_second: int = 20) -> Tuple[
 def separate_drums_and_backing(
     input_audio_path: Path,
     work_dir: Path,
-    model_name: str = "htdemucs",
+    model_name: str = "htdemucs_ft",
     progress_cb: Optional[Callable[[float, str], None]] = None,
 ) -> Dict[str, object]:
     """

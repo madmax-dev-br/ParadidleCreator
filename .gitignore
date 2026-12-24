@@ -1,6 +1,13 @@
 node_modules/
+dist/
 .DS_Store
 *.log
 .env
 .env.local
 .claude/
+backend/.venv/
+backend/data/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+*.egg-info/

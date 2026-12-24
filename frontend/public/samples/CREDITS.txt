@@ -1,0 +1,4 @@
+Acoustic Drum Samples: AVL Drumkits (Black Pearl & Red Zeppelin)
+Recorded by Glen MacArthur (AV Linux / Bandshed) — http://www.bandshed.net/avldrumkits/
+Licensed under Creative Commons Attribution-ShareAlike 3.0 (CC-BY-SA 3.0).
+Samples trimmed to transient onset for zero-latency interactive playback.

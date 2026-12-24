@@ -133,10 +133,7 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
     setAvatarCropFile(file);
   };
 
-  const handleConfirmCroppedAvatar = async (
-    compressedDataUrl: string,
-    info: { originalBytes: number; compressedBytes: number },
-  ) => {
+  const handleConfirmCroppedAvatar = async (compressedDataUrl: string) => {
     if (avatarDirectSave) {
       // User clicked their avatar directly -> save immediately to server!
       try {
@@ -146,9 +143,7 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
         setPendingAvatarBase64(null);
         setRemovePhotoFlag(false);
         setAvatarCropFile(null);
-        setProfileOk(
-          `Foto comprimida (${(info.compressedBytes / 1024).toFixed(1)} KB) e salva com sucesso!`,
-        );
+        setProfileOk('Foto de perfil atualizada com sucesso!');
         onProfileUpdated();
         void loadMine();
         return;
@@ -157,15 +152,13 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
       }
     }
 
-    // User picked photo while editing profile -> keep compressed preview in form
+    // User picked photo while editing profile -> keep preview in form
     setAvatarPreview(compressedDataUrl);
     setPendingAvatarBase64(compressedDataUrl);
     setRemovePhotoFlag(false);
     setAvatarCropFile(null);
     setEditingProfile(true);
-    setProfileOk(
-      `Foto recortada e comprimida (${(info.compressedBytes / 1024).toFixed(1)} KB). Clique em "Salvar perfil" para confirmar.`,
-    );
+    setProfileOk('Foto pronta. Clique em "Salvar perfil" para confirmar.');
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -207,10 +200,7 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
     }
   };
 
-  const handleConfirmSongCoverCrop = async (
-    compressedDataUrl: string,
-    info: { originalBytes: number; compressedBytes: number },
-  ) => {
+  const handleConfirmSongCoverCrop = async (compressedDataUrl: string) => {
     if (!songCoverCropTarget) return;
     const { song } = songCoverCropTarget;
     try {
@@ -226,9 +216,7 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
         ),
       );
       setSongCoverCropTarget(null);
-      setProfileOk(
-        `Capa de "${song.title}" comprimida (${(info.compressedBytes / 1024).toFixed(1)} KB) e salva na versão v${res.version}!`,
-      );
+      setProfileOk(`Capa de "${song.title}" atualizada (v${res.version})!`);
       onProfileUpdated();
     } catch (err) {
       throw new Error(extractFunctionError(err, 'Erro ao atualizar a capa da música.').message);
@@ -705,19 +693,19 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
         )}
       </div>
 
-      {/* Interactive Profile Photo Crop & Compression Modal */}
+      {/* Interactive Profile Photo Crop Modal */}
       <ImageCropModal
         file={avatarCropFile}
         title="Editar foto de perfil"
         shape="circle"
         outputSize={256}
-        maxBytes={45 * 1024}
-        confirmLabel={avatarDirectSave ? 'Comprimir e salvar foto' : 'Aplicar foto'}
+        maxBytes={25 * 1024}
+        confirmLabel="Salvar"
         onClose={() => setAvatarCropFile(null)}
         onConfirm={handleConfirmCroppedAvatar}
       />
 
-      {/* Interactive Song Album Cover Crop & Compression Modal */}
+      {/* Interactive Song Album Cover Crop Modal */}
       <ImageCropModal
         file={songCoverCropTarget?.file ?? null}
         title={
@@ -727,12 +715,8 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
         }
         shape="square"
         outputSize={400}
-        maxBytes={85 * 1024}
-        confirmLabel={
-          songCoverCropTarget
-            ? `Comprimir e salvar v${songCoverCropTarget.song.version + 1}`
-            : 'Comprimir e salvar capa'
-        }
+        maxBytes={45 * 1024}
+        confirmLabel="Salvar"
         onClose={() => setSongCoverCropTarget(null)}
         onConfirm={handleConfirmSongCoverCrop}
       />

@@ -23,12 +23,6 @@ interface ImageCropModalProps {
 
 const VIEWPORT_SIZE = 288;
 
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function dataUrlByteSize(dataUrl: string): number {
   const comma = dataUrl.indexOf(',');
   if (comma === -1) return dataUrl.length;
@@ -38,7 +32,8 @@ function dataUrlByteSize(dataUrl: string): number {
 
 /**
  * Render the cropped, zoomed & rotated image onto an offscreen canvas and
- * adaptively compress as JPEG until cleanly under `maxBytes`.
+ * adaptively compress as WebP (starting at 80% quality, falling back to JPEG only
+ * on browsers without WebP canvas encoding) until cleanly under `maxBytes`.
  */
 function renderCompressedCrop(
   img: HTMLImageElement,
@@ -77,13 +72,15 @@ function renderCompressedCrop(
   ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
   ctx.restore();
 
-  const qualities = [0.86, 0.78, 0.7, 0.62, 0.54, 0.46];
+  const probeWebp = canvas.toDataURL('image/webp', 0.8);
+  const mime = probeWebp.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+  const qualities = [0.8, 0.72, 0.64, 0.56, 0.48];
   let bestUrl = '';
   let bestBytes = Infinity;
-  let bestQ = 0.86;
+  let bestQ = 0.8;
 
   for (const q of qualities) {
-    const url = canvas.toDataURL('image/jpeg', q);
+    const url = q === 0.8 && mime === 'image/webp' ? probeWebp : canvas.toDataURL(mime, q);
     const bytes = dataUrlByteSize(url);
     bestUrl = url;
     bestBytes = bytes;
@@ -100,7 +97,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   shape = 'circle',
   outputSize = 256,
   maxBytes = 48 * 1024,
-  confirmLabel = 'Aplicar foto',
+  confirmLabel = 'Salvar',
   onClose,
   onConfirm,
 }) => {
@@ -113,7 +110,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
 
-  const [estimatedBytes, setEstimatedBytes] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
 
@@ -131,7 +127,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     setZoom(1);
     setRotation(0);
     setPan({ x: 0, y: 0 });
-    setEstimatedBytes(null);
 
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -168,20 +163,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     },
     [],
   );
-
-  // Re-estimate compressed byte size smoothly whenever framing settles
-  useEffect(() => {
-    if (!imgEl) return;
-    const timer = window.setTimeout(() => {
-      try {
-        const res = renderCompressedCrop(imgEl, pan.x, pan.y, zoom, rotation, outputSize, maxBytes);
-        setEstimatedBytes(res.bytes);
-      } catch {
-        setEstimatedBytes(null);
-      }
-    }, 120);
-    return () => window.clearTimeout(timer);
-  }, [imgEl, pan.x, pan.y, zoom, rotation, outputSize, maxBytes]);
 
   if (!file) return null;
 
@@ -251,7 +232,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         compressedBytes: bytes,
       });
     } catch (err) {
-      setSubmitErr(err instanceof Error ? err.message : 'Erro ao comprimir ou enviar imagem.');
+      setSubmitErr(err instanceof Error ? err.message : 'Erro ao salvar imagem.');
     } finally {
       setSubmitting(false);
     }
@@ -265,7 +246,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">{title}</h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              Arraste para enquadrar, dê zoom e comprima antes do envio.
+              Arraste para enquadrar e ajuste o zoom.
             </p>
           </div>
           <button
@@ -402,16 +383,6 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                       Resetar
                     </button>
                   </div>
-
-                  {/* Live Client-Side Compression Stats */}
-                  <div className="text-[10px] font-mono text-zinc-400 text-right">
-                    <span>{formatBytes(file.size)}</span>
-                    <span className="text-zinc-600 mx-1">→</span>
-                    <span className="text-emerald-400 font-semibold">
-                      {estimatedBytes ? formatBytes(estimatedBytes) : '...'}
-                    </span>
-                    <span className="text-zinc-500 ml-1">({outputSize}px)</span>
-                  </div>
                 </div>
               </div>
             </>
@@ -440,7 +411,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition disabled:opacity-45"
             >
               {submitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-              {submitting ? 'Comprimindo e enviando...' : confirmLabel}
+              {submitting ? 'Salvando...' : confirmLabel}
             </button>
           </div>
         </div>

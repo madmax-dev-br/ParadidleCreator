@@ -1189,20 +1189,19 @@ export const updateUserProfile = onCall(
     let nextPhotoUrl = currentUser.photoURL || '';
     if (payload.removePhoto === true) {
       nextPhotoUrl = '';
-      await adminStorage
-        .bucket(STORAGE_BUCKET)
-        .file(`avatars/${uid}.jpg`)
-        .delete({ ignoreNotFound: true })
-        .catch(() => {});
+      await Promise.all([
+        adminStorage.bucket(STORAGE_BUCKET).file(`avatars/${uid}.webp`).delete({ ignoreNotFound: true }).catch(() => {}),
+        adminStorage.bucket(STORAGE_BUCKET).file(`avatars/${uid}.jpg`).delete({ ignoreNotFound: true }).catch(() => {}),
+      ]);
     } else if (typeof payload.avatarBase64 === 'string' && payload.avatarBase64.trim()) {
       const rawBuf = decodeBase64Input(payload.avatarBase64, MAX_COVER_UPLOAD_BYTES, 'foto de perfil');
-      const { jpegBuffer, dataUrl } = await normalizeAvatarImage(rawBuf);
+      const { webpBuffer, dataUrl } = await normalizeAvatarImage(rawBuf);
       await moderateCoverImage(dataUrl);
       const saved = await saveBufferToFirebaseStorage(
         adminStorage.bucket(STORAGE_BUCKET),
-        `avatars/${uid}.jpg`,
-        jpegBuffer,
-        'image/jpeg',
+        `avatars/${uid}.webp`,
+        webpBuffer,
+        'image/webp',
       );
       nextPhotoUrl = saved.downloadUrl;
     }

@@ -429,7 +429,8 @@ export function generateCoverDataUrl(title: string, _artist = '', _bpm = 120): s
   ctx.fillStyle = '#0d0d10';
   ctx.fill();
 
-  return canvas.toDataURL('image/jpeg', 0.88);
+  const webp = canvas.toDataURL('image/webp', 0.8);
+  return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.8);
 }
 
 /** Convert dataURL to raw bytes */

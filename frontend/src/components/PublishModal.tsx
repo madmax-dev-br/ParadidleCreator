@@ -78,7 +78,6 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [coverDataUrl, setCoverDataUrl] = useState<string>('');
   const [coverCropFile, setCoverCropFile] = useState<File | null>(null);
   const [coverSourceFile, setCoverSourceFile] = useState<File | null>(null);
-  const [coverCompressedBytes, setCoverCompressedBytes] = useState<number | null>(null);
   const [changelog, setChangelog] = useState<string>('');
   const [customEvents, setCustomEvents] = useState<DrumHit[] | null>(null);
   const [customChartLabel, setCustomChartLabel] = useState<string | null>(null);
@@ -135,7 +134,6 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setCustomChartLabel(null);
       setCoverCropFile(null);
       setCoverSourceFile(null);
-      setCoverCompressedBytes(null);
       setAttachedAudioFile(null);
       setAttachedMidiFile(null);
       setIncludeProjectAudio(true);
@@ -555,19 +553,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   )}
                 </div>
 
-                {coverCompressedBytes && (
-                  <div className="w-[156px] text-center text-[10px] font-mono text-emerald-400">
-                    Comprimida: {(coverCompressedBytes / 1024).toFixed(1)} KB
-                  </div>
-                )}
-
                 {coverDataUrl && (
                   <button
                     type="button"
                     onClick={() => {
                       setCoverDataUrl('');
                       setCoverSourceFile(null);
-                      setCoverCompressedBytes(null);
                     }}
                     className="w-[156px] text-[10px] text-zinc-500 hover:text-zinc-300"
                   >
@@ -944,12 +935,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         title="Editar capa do álbum"
         shape="square"
         outputSize={400}
-        maxBytes={85 * 1024}
-        confirmLabel="Aplicar capa comprimida"
+        maxBytes={45 * 1024}
+        confirmLabel="Salvar"
         onClose={() => setCoverCropFile(null)}
-        onConfirm={(compressedDataUrl, info) => {
+        onConfirm={(compressedDataUrl) => {
           setCoverDataUrl(compressedDataUrl);
-          setCoverCompressedBytes(info.compressedBytes);
           setCoverCropFile(null);
         }}
       />

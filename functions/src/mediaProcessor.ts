@@ -226,7 +226,7 @@ export async function normalizeCoverImageToDataUrl(inputBuf: Buffer): Promise<st
   const ff = getFfmpegBinary();
   const tmpId = `ps_cov_${crypto.randomUUID()}`;
   const inPath = path.join(os.tmpdir(), `${tmpId}_in`);
-  const outPath = path.join(os.tmpdir(), `${tmpId}_out.jpg`);
+  const outPath = path.join(os.tmpdir(), `${tmpId}_out.webp`);
 
   try {
     await fs.writeFile(inPath, inputBuf);
@@ -244,9 +244,11 @@ export async function normalizeCoverImageToDataUrl(inputBuf: Buffer): Promise<st
           '-vf',
           "crop=min(iw\\,ih):min(iw\\,ih),scale=400:400:flags=lanczos",
           '-c:v',
-          'mjpeg',
-          '-q:v',
-          '4',
+          'libwebp',
+          '-quality',
+          '80',
+          '-compression_level',
+          '6',
           outPath,
         ],
         { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 },
@@ -258,11 +260,11 @@ export async function normalizeCoverImageToDataUrl(inputBuf: Buffer): Promise<st
       );
     }
 
-    const jpgBuf = await fs.readFile(outPath);
-    if (!jpgBuf.length || jpgBuf.length > 240_000) {
-      throw new HttpsError('invalid-argument', 'Falha ao comprimir a imagem de capa.');
+    const webpBuf = await fs.readFile(outPath);
+    if (!webpBuf.length || webpBuf.length > 240_000) {
+      throw new HttpsError('invalid-argument', 'Falha ao processar a imagem de capa.');
     }
-    return `data:image/jpeg;base64,${jpgBuf.toString('base64')}`;
+    return `data:image/webp;base64,${webpBuf.toString('base64')}`;
   } finally {
     await Promise.all([
       fs.unlink(inPath).catch(() => {}),
@@ -273,11 +275,11 @@ export async function normalizeCoverImageToDataUrl(inputBuf: Buffer): Promise<st
 
 /**
  * Square-crop and compress an uploaded profile avatar (JPEG/PNG/WebP up to 10 MB)
- * into a crisp 256x256 JPEG buffer (< 90 KB) + dataUrl for Cloud Vision SafeSearch.
+ * into a crisp 256x256 WebP (80% quality) buffer + dataUrl for Cloud Vision SafeSearch.
  */
 export async function normalizeAvatarImage(
   inputBuf: Buffer,
-): Promise<{ jpegBuffer: Buffer; dataUrl: string }> {
+): Promise<{ webpBuffer: Buffer; dataUrl: string }> {
   if (!inputBuf.length) {
     throw new HttpsError('invalid-argument', 'Foto de perfil vazia.');
   }
@@ -288,7 +290,7 @@ export async function normalizeAvatarImage(
   const ff = getFfmpegBinary();
   const tmpId = `ps_av_${crypto.randomUUID()}`;
   const inPath = path.join(os.tmpdir(), `${tmpId}_in`);
-  const outPath = path.join(os.tmpdir(), `${tmpId}_out.jpg`);
+  const outPath = path.join(os.tmpdir(), `${tmpId}_out.webp`);
 
   try {
     await fs.writeFile(inPath, inputBuf);
@@ -306,9 +308,11 @@ export async function normalizeAvatarImage(
           '-vf',
           "crop=min(iw\\,ih):min(iw\\,ih),scale=256:256:flags=lanczos",
           '-c:v',
-          'mjpeg',
-          '-q:v',
-          '4',
+          'libwebp',
+          '-quality',
+          '80',
+          '-compression_level',
+          '6',
           outPath,
         ],
         { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 },
@@ -320,13 +324,13 @@ export async function normalizeAvatarImage(
       );
     }
 
-    const jpegBuffer = await fs.readFile(outPath);
-    if (!jpegBuffer.length || jpegBuffer.length > 160_000) {
+    const webpBuffer = await fs.readFile(outPath);
+    if (!webpBuffer.length || webpBuffer.length > 160_000) {
       throw new HttpsError('invalid-argument', 'Falha ao processar a foto de perfil.');
     }
     return {
-      jpegBuffer,
-      dataUrl: `data:image/jpeg;base64,${jpegBuffer.toString('base64')}`,
+      webpBuffer,
+      dataUrl: `data:image/webp;base64,${webpBuffer.toString('base64')}`,
     };
   } finally {
     await Promise.all([

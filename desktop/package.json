@@ -1,0 +1,20 @@
+{
+  "name": "paradiddle-studio-quest-sync",
+  "version": "1.0.0",
+  "description": "Desktop app (Windows & macOS) to send Paradiddle Studio songs directly to Meta Quest 3 via USB.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check src/main.js && node --check src/preload.js && node --check src/renderer.js && node --check src/rlrrBuilder.js",
+    "package:win": "electron-packager . \"Paradiddle Studio Quest Sync\" --platform=win32 --arch=x64 --out=dist --overwrite --asar --prune=true",
+    "package:mac:arm64": "electron-packager . \"Paradiddle Studio Quest Sync\" --platform=darwin --arch=arm64 --out=dist --overwrite --asar --prune=true",
+    "package:mac:x64": "electron-packager . \"Paradiddle Studio Quest Sync\" --platform=darwin --arch=x64 --out=dist --overwrite --asar --prune=true"
+  },
+  "dependencies": {
+    "extract-zip": "^2.0.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.4",
+    "electron": "^35.1.5"
+  }
+}

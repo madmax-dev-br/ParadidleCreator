@@ -11,3 +11,6 @@ backend/__pycache__/
 **/__pycache__/
 *.pyc
 *.egg-info/
+desktop/node_modules/
+desktop/dist/
+desktop/*.zip

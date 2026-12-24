@@ -1,0 +1,22 @@
+{
+  "firestore": {
+    "database": "(default)",
+    "location": "southamerica-east1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Paradiddle Studio",
+        "supportEmail": "raphaeleletro25@gmail.com",
+        "authorizedRedirectUris": [
+          "https://paradiddle-studio.firebaseapp.com/__/auth/handler",
+          "http://localhost:5173",
+          "http://localhost:8765"
+        ]
+      }
+    }
+  }
+}

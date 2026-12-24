@@ -311,13 +311,13 @@ def build_rlrr_dict(
 
     return {
         "version": 0.7,
-        "authoringTool": "ParadidleCreator AI Studio 2.0",
+        "authoringTool": "Paradiddle Studio 2.0",
         "recordingMetadata": {
             "title": metadata.title or "Untitled Song",
-            "description": metadata.description or "Generated with ParadidleCreator AI",
+            "description": metadata.description or "Generated with Paradiddle Studio",
             "coverImagePath": cover_image_name,
             "artist": metadata.artist or "Unknown Artist",
-            "creator": metadata.creator or "ParadidleCreator AI",
+            "creator": metadata.creator or "Paradiddle Studio",
             "length": song_length,
             "complexity": int(max(1, min(5, complexity))),
         },
@@ -645,7 +645,7 @@ def generate_cover_art_png(title: str, artist: str, bpm: float) -> bytes:
 
     draw.text((28, 376), short_title, fill=(248, 250, 252), font=font_title)
     draw.text((28, 420), short_artist, fill=(148, 163, 184), font=font_sub)
-    draw.text((28, 462), f"PARADIDLECREATOR AI  •  {int(round(bpm))} BPM", fill=(56, 189, 248), font=font_badge)
+    draw.text((28, 462), f"PARADIDDLE STUDIO  •  {int(round(bpm))} BPM", fill=(244, 244, 245), font=font_badge)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")

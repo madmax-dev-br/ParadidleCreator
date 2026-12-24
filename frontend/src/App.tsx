@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  Globe,
+  Laptop,
   Loader2,
+  LogIn,
+  LogOut,
   Pause,
   Play,
   RotateCcw,
+  Sliders,
   Square,
   Upload,
+  Users,
   Youtube,
 } from 'lucide-react';
 import {
@@ -23,88 +29,47 @@ import {
 } from './types/paradiddle';
 import { DEMO_PROJECTS } from './utils/demoCharts';
 import { KEY_TO_DRUM, MIDI_NOTE_TO_DRUM } from './utils/drumKitConfig';
+import { filterDifficultyShared } from './utils/browserEngine';
 import { drumSynth } from './audio/DrumSynthEngine';
 import { stemPlayer } from './audio/StemPlayer';
+import { auth, onAuthStateChanged, signOut, User } from './firebase/config';
+import { loadCommunitySongFull } from './firebase/communityService';
 import { DrumStage3D, DrumStage3DHandle } from './components/DrumStage3D';
 import { TimelineEditor } from './components/TimelineEditor';
 import { StudioSidebar } from './components/StudioSidebar';
 import { ImportModal } from './components/ImportModal';
 import { ExportModal } from './components/ExportModal';
 import { YouTubeSyncPanel } from './components/YouTubeSyncPanel';
+import { AuthModal } from './components/AuthModal';
+import { PublishModal } from './components/PublishModal';
+import { CommunityView } from './components/CommunityView';
+import { DesktopAppView } from './components/DesktopAppView';
+
+type AppRoute = 'community' | 'studio' | 'desktop';
+
+function parseHashRoute(): { route: AppRoute; songId: string | null } {
+  const raw = window.location.hash.replace(/^#\/?/, '').trim();
+  if (!raw || raw === 'community' || raw === 'comunidade') {
+    return { route: 'community', songId: null };
+  }
+  if (raw === 'desktop' || raw === 'quest' || raw === 'app') {
+    return { route: 'desktop', songId: null };
+  }
+  if (raw.startsWith('studio/')) {
+    const id = decodeURIComponent(raw.slice('studio/'.length).split('?')[0]);
+    return { route: 'studio', songId: id || null };
+  }
+  if (raw === 'studio') {
+    return { route: 'studio', songId: null };
+  }
+  return { route: 'community', songId: null };
+}
 
 function formatTime(sec: number): string {
   const s = Math.max(0, sec);
   const mins = Math.floor(s / 60);
   const rem = s % 60;
   return `${String(mins).padStart(2, '0')}:${rem.toFixed(2).padStart(5, '0')}`;
-}
-
-function filterDifficulty(events: DrumHit[], difficulty: DifficultyName): DrumHit[] {
-  if (difficulty === 'Expert') return events;
-  const sorted = [...events].sort((a, b) => a.time - b.time);
-  const lastTime: Record<string, number> = {};
-  let lastHand = -1;
-  const out: DrumHit[] = [];
-
-  for (const ev of sorted) {
-    if (difficulty === 'Hard') {
-      if (
-        ev.velocity < 56 &&
-        (ev.instrument === 'snare' || ev.instrument === 'hihat' || ev.instrument === 'hihat_open')
-      ) {
-        continue;
-      }
-      const gap = ev.instrument === 'kick' ? 0.12 : 0.1;
-      if (ev.time - (lastTime[ev.instrument] ?? -1) < gap) continue;
-      lastTime[ev.instrument] = ev.time;
-      out.push(ev);
-    } else if (difficulty === 'Medium') {
-      if (
-        ev.velocity < 66 &&
-        (ev.instrument === 'snare' || ev.instrument === 'hihat' || ev.instrument === 'hihat_open')
-      ) {
-        continue;
-      }
-      const gap = ev.instrument.startsWith('crash')
-        ? 0.35
-        : ev.instrument === 'snare'
-          ? 0.2
-          : ev.instrument === 'kick'
-            ? 0.24
-            : 0.26;
-      if (ev.time - (lastTime[ev.instrument] ?? -1) < gap) continue;
-      if (ev.instrument !== 'kick') {
-        if (ev.time - lastHand < 0.14 && ev.instrument !== 'snare' && !ev.instrument.startsWith('crash')) {
-          continue;
-        }
-        lastHand = ev.time;
-      }
-      lastTime[ev.instrument] = ev.time;
-      out.push(ev);
-    } else {
-      // Easy: comfortable groove for beginners (core kick + snare + steady quarter-note hats/ride + main crashes)
-      if (ev.instrument === 'tom1' || ev.instrument === 'tom2' || ev.instrument === 'floortom') {
-        if (ev.velocity < 96) continue;
-      }
-      const gap = ev.instrument.startsWith('crash')
-        ? 0.85
-        : ev.instrument === 'kick'
-          ? 0.44
-          : ev.instrument === 'snare'
-            ? 0.4
-            : 0.52;
-      if (ev.time - (lastTime[ev.instrument] ?? -1) < gap) continue;
-      if (ev.instrument !== 'kick') {
-        if (ev.time - lastHand < 0.26 && ev.instrument !== 'snare' && ev.instrument !== 'crash15') {
-          continue;
-        }
-        lastHand = ev.time;
-      }
-      lastTime[ev.instrument] = ev.time;
-      out.push(ev);
-    }
-  }
-  return out;
 }
 
 const INITIAL_SCORE: PlayScoreState = {
@@ -118,6 +83,18 @@ const INITIAL_SCORE: PlayScoreState = {
 };
 
 export default function App() {
+  const initialParsed = parseHashRoute();
+  const [route, setRoute] = useState<AppRoute>(initialParsed.route);
+  const [activeCommunitySongId, setActiveCommunitySongId] = useState<string | null>(initialParsed.songId);
+  const [loadingRemoteSong, setLoadingRemoteSong] = useState(false);
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authReason, setAuthReason] = useState<string | undefined>(undefined);
+  const [pendingPublishAfterAuth, setPendingPublishAfterAuth] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [communityRefreshToken, setCommunityRefreshToken] = useState(0);
+
   const [project, setProject] = useState<ProjectData>(() => structuredClone(DEMO_PROJECTS[0]));
   const [difficulty, setDifficulty] = useState<DifficultyName>('Expert');
   const [kitPreset, setKitPreset] = useState<DrumKitPreset>('pearl');
@@ -155,15 +132,9 @@ export default function App() {
   });
 
   const stageRef = useRef<DrumStage3DHandle | null>(null);
-
-  // Two synchronized clocks derived from the SAME AudioContext:
-  //  - audioTimeRef: exact hardware schedule time (used for lookahead audio scheduling)
-  //  - visualTimeRef: output-latency compensated visual time (so gems hit white bar + flames at exact ear arrival!)
   const audioTimeRef = useRef(0);
   const visualTimeRef = useRef(0);
   const isPlayingRef = useRef(false);
-
-  // Separate cursors: audio schedules 35ms ahead on ctx.currentTime; visuals fire right at visualTime!
   const lastScheduledAudioIdxRef = useRef(-1);
   const lastVisualHitIdxRef = useRef(-1);
   const lastBeatNumRef = useRef(-1);
@@ -171,14 +142,27 @@ export default function App() {
   const missedNoteIdsRef = useRef<Set<string>>(new Set());
 
   const activeEvents = useMemo(
-    () => filterDifficulty(project.events, difficulty),
+    () => filterDifficultyShared(project.events, difficulty),
     [project.events, difficulty],
   );
   const activeEventsRef = useRef(activeEvents);
   activeEventsRef.current = activeEvents;
+  const mixerRef = useRef(mixer);
+  mixerRef.current = mixer;
+  const playModeRef = useRef(playMode);
+  playModeRef.current = playMode;
+  const mutedLanesRef = useRef(mutedLanes);
+  mutedLanesRef.current = mutedLanes;
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
+  const loopRangeRef = useRef(loopRange);
+  loopRangeRef.current = loopRange;
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const routeRef = useRef(route);
+  routeRef.current = route;
 
-  // Whenever activeEvents changes (e.g., switching Expert -> Easy/Medium live, editing notes, or re-transcribing),
-  // immediately resync the audio lookahead & visual hit cursors to the new array indices!
+  // Resync playback cursors whenever activeEvents changes (switching difficulty live or editing notes)
   useEffect(() => {
     const curAudio = audioTimeRef.current;
     const curVisual = visualTimeRef.current;
@@ -192,20 +176,76 @@ export default function App() {
     lastScheduledAudioIdxRef.current = aIdx;
     lastVisualHitIdxRef.current = vIdx;
   }, [activeEvents]);
-  const mixerRef = useRef(mixer);
-  mixerRef.current = mixer;
-  const playModeRef = useRef(playMode);
-  playModeRef.current = playMode;
-  const mutedLanesRef = useRef(mutedLanes);
-  mutedLanesRef.current = mutedLanes;
-  const playbackRateRef = useRef(playbackRate);
-  playbackRateRef.current = playbackRate;
-  const loopRangeRef = useRef(loopRange);
-  loopRangeRef.current = loopRange;
-  const projectRef = useRef(project);
-  projectRef.current = project;
 
-  // Health check + preload real studio Black Pearl acoustic kit immediately
+  // Firebase Auth listener
+  useEffect(() => {
+    return onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      if (u && pendingPublishAfterAuth) {
+        setPendingPublishAfterAuth(false);
+        setAuthOpen(false);
+        setPublishOpen(true);
+      }
+    });
+  }, [pendingPublishAfterAuth]);
+
+  // Hash router listener
+  useEffect(() => {
+    const onHash = () => {
+      const parsed = parseHashRoute();
+      setRoute(parsed.route);
+      if (parsed.songId && parsed.songId !== activeCommunitySongId) {
+        setActiveCommunitySongId(parsed.songId);
+      }
+      if (parsed.route !== 'studio' && isPlayingRef.current) {
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        stemPlayer.pause();
+      }
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [activeCommunitySongId]);
+
+  const navigate = useCallback((nextRoute: AppRoute, songId?: string) => {
+    if (nextRoute !== 'studio' && isPlayingRef.current) {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      stemPlayer.pause();
+    }
+    if (nextRoute === 'studio' && songId) {
+      window.location.hash = `#/studio/${encodeURIComponent(songId)}`;
+      setActiveCommunitySongId(songId);
+    } else {
+      window.location.hash = `#/${nextRoute}`;
+    }
+    setRoute(nextRoute);
+  }, []);
+
+  // Load community song directly if opened via deep-link #/studio/:songId
+  useEffect(() => {
+    if (route !== 'studio' || !activeCommunitySongId) return;
+    if (projectRef.current.project_id === `community_${activeCommunitySongId}`) return;
+    let cancelled = false;
+    setLoadingRemoteSong(true);
+    loadCommunitySongFull(activeCommunitySongId)
+      .then(({ project: loaded }) => {
+        if (cancelled) return;
+        setProject(loaded);
+        setSelectedNoteId(null);
+        setLoopRange(null);
+        if (loaded.metadata.youtube_url) setYoutubeOpen(true);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingRemoteSong(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, activeCommunitySongId]);
+
+  // Health check + preload Black Pearl real studio acoustic kit
   useEffect(() => {
     fetch('/api/health')
       .then((r) => (r.ok ? r.json() : null))
@@ -219,7 +259,6 @@ export default function App() {
 
     const unsubKit = drumSynth.subscribeLoaded(() => setKitLoaded(drumSynth.isKitLoaded()));
     void drumSynth.preloadKit('pearl').then(() => setKitLoaded(drumSynth.isKitLoaded()));
-
     const unsubStem = stemPlayer.subscribe(() => setStemsLoading(stemPlayer.isLoading()));
     return () => {
       unsubKit();
@@ -227,7 +266,6 @@ export default function App() {
     };
   }, []);
 
-  // Load & decode WebAudio stems when project changes
   useEffect(() => {
     void stemPlayer.loadStems(project.stems?.song, project.stems?.drums);
     return () => {
@@ -250,7 +288,6 @@ export default function App() {
     stemPlayer.setPlaybackRate(playbackRate);
   }, [playbackRate]);
 
-  // User hits a drum (mouse click on 3D kit, bottom pad, keyboard, or Web MIDI E-Drum)
   const handleUserPadHit = useCallback((instrument: CanonicalDrumId, velocity = 114) => {
     drumSynth.trigger(instrument, velocity);
     stageRef.current?.triggerHitVisual(instrument, velocity, true);
@@ -299,7 +336,7 @@ export default function App() {
     }
   }, []);
 
-  // Web MIDI API support
+  // Web MIDI API
   useEffect(() => {
     if (!('requestMIDIAccess' in navigator)) return;
     let midiAccess: MIDIAccess | null = null;
@@ -392,7 +429,6 @@ export default function App() {
       }
       resetCursorsForTime(audioTimeRef.current);
       const offsetSec = (projectRef.current.metadata.calibration_offset_ms || 0) / 1000;
-      // Start unified AudioContext master clock (even for MIDI/Demo without OGG stems!)
       stemPlayer.playAt(Math.max(0, audioTimeRef.current + offsetSec));
       isPlayingRef.current = true;
       setIsPlaying(true);
@@ -407,9 +443,10 @@ export default function App() {
     if (playModeRef.current) setPlayScore(INITIAL_SCORE);
   }, [seekTo]);
 
-  // Global keyboard handler
+  // Global keyboard handler (only active in Studio view!)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (routeRef.current !== 'studio') return;
       if (e.repeat) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -417,11 +454,8 @@ export default function App() {
       const key = e.key.toLowerCase();
       if (e.code === 'Space') {
         e.preventDefault();
-        if (playModeRef.current) {
-          handleUserPadHit('kick', 118);
-        } else {
-          togglePlay();
-        }
+        if (playModeRef.current) handleUserPadHit('kick', 118);
+        else togglePlay();
         return;
       }
       if (key === 'p' && !e.metaKey && !e.ctrlKey) {
@@ -439,7 +473,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUserPadHit, togglePlay]);
 
-  // --- SAMPLE-ACCURATE UNIFIED AUDIO + VISUAL SCHEDULER LOOP ---
+  // Sample-accurate unified WebAudio + visual scheduler loop
   useEffect(() => {
     let raf = 0;
     let uiClockAcc = 0;
@@ -457,26 +491,22 @@ export default function App() {
       const offsetSec = (proj.metadata.calibration_offset_ms || 0) / 1000;
       const rate = playbackRateRef.current;
 
-      // Master hardware AudioContext clock!
       const rawAudioTime = stemPlayer.getAudioTime();
       if (rawAudioTime === null) return;
 
       const songAudioTime = Math.max(0, rawAudioTime - offsetSec);
-      // Compensate visual clock by AudioContext hardware outputLatency so visual impact === sound arrival!
       const outputLatency = drumSynth.getOutputLatencySec();
       const songVisualTime = Math.max(0, songAudioTime - outputLatency * rate);
 
       audioTimeRef.current = songAudioTime;
       visualTimeRef.current = songVisualTime;
 
-      // A-B Loop
       const lr = loopRangeRef.current;
       if (lr && songAudioTime >= lr[1]) {
         seekTo(lr[0]);
         return;
       }
 
-      // End of Song
       if (songVisualTime >= dur) {
         isPlayingRef.current = false;
         setIsPlaying(false);
@@ -490,7 +520,6 @@ export default function App() {
       const evs = activeEventsRef.current;
       const muted = mutedLanesRef.current;
 
-      // 1) ZERO-LATENCY LOOKAHEAD AUDIO SCHEDULER (35ms ahead directly on AudioContext timeline!)
       const LOOKAHEAD_SEC = 0.035;
       if (!playModeRef.current) {
         while (lastScheduledAudioIdxRef.current + 1 < evs.length) {
@@ -507,7 +536,6 @@ export default function App() {
         }
       }
 
-      // 2) VISUAL HIT EXPLOSION & DRUMSTICK IMPACT (fires right at visualTime === ev.time!)
       while (lastVisualHitIdxRef.current + 1 < evs.length) {
         const nextEv = evs[lastVisualHitIdxRef.current + 1];
         if (nextEv.time <= songVisualTime) {
@@ -520,7 +548,6 @@ export default function App() {
         }
       }
 
-      // 3) Play Mode Missed Note Detector
       if (playModeRef.current) {
         for (let i = Math.max(0, lastVisualHitIdxRef.current - 12); i <= lastVisualHitIdxRef.current; i++) {
           const ev = evs[i];
@@ -546,7 +573,6 @@ export default function App() {
         }
       }
 
-      // 4) Sample-Accurate Metronome Lookahead
       if (mixerRef.current.metronomeEnabled) {
         const beatSec = 60 / Math.max(40, proj.metadata.bpm || 120);
         const nextBeatIdx = Math.floor((songAudioTime + LOOKAHEAD_SEC) / beatSec);
@@ -569,20 +595,25 @@ export default function App() {
     return () => cancelAnimationFrame(raf);
   }, [seekTo]);
 
-  const persistProjectIfRemote = useCallback((updated: ProjectData) => {
-    if (updated.source_type === 'demo') return;
-    void fetch(`/api/projects/${updated.project_id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        metadata: updated.metadata,
-        events: updated.events,
-        bpm_events: updated.bpm_events,
-      }),
-    }).catch(() => {});
-  }, []);
+  const persistProjectIfRemote = useCallback(
+    (updated: ProjectData) => {
+      if (!backendOnline || updated.source_type === 'demo' || updated.project_id.startsWith('community_') || updated.project_id.startsWith('local_') || updated.project_id.startsWith('browser_')) {
+        return;
+      }
+      void fetch(`/api/projects/${updated.project_id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          metadata: updated.metadata,
+          events: updated.events,
+          bpm_events: updated.bpm_events,
+        }),
+      }).catch(() => {});
+    },
+    [backendOnline],
+  );
 
-  const handleProjectLoaded = (loaded: ProjectData, tracks?: MidiTrackInfo[]) => {
+  const handleProjectLoaded = (loaded: ProjectData, tracks?: MidiTrackInfo[], communityId?: string) => {
     stopPlayback();
     setProject(loaded);
     setMidiTracks(tracks || []);
@@ -600,7 +631,21 @@ export default function App() {
         synthMuted: false,
       }));
     }
+    if (loaded.metadata.youtube_url) {
+      setYoutubeOpen(true);
+    }
     seekTo(0);
+    navigate('studio', communityId);
+  };
+
+  const handleRequestPublish = () => {
+    if (!user) {
+      setAuthReason('Entre com Google ou e-mail para publicar sua música na comunidade.');
+      setPendingPublishAfterAuth(true);
+      setAuthOpen(true);
+      return;
+    }
+    setPublishOpen(true);
   };
 
   const handleUpdateMetadata = (patch: Partial<SongMetadata>) => {
@@ -668,7 +713,6 @@ export default function App() {
       if (res.ok) {
         const updated: ProjectData = await res.json();
         setProject(updated);
-        resetCursorsForTime(visualTimeRef.current);
       }
     } finally {
       setRetranscribing(false);
@@ -683,7 +727,6 @@ export default function App() {
       const data = await res.json();
       setProject(data.project);
       setMidiTracks(data.tracks || []);
-      resetCursorsForTime(visualTimeRef.current);
     }
   };
 
@@ -711,200 +754,326 @@ export default function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#09090b] text-zinc-100 overflow-hidden">
-      {/* Slim Matte Pro-Audio Top Transport Header (48px) */}
-      <header className="h-12 px-3.5 flex items-center justify-between gap-3 bg-[#111114] border-b border-white/[0.07] shrink-0 z-30">
-        {/* Left: Crisp Minimal Brand & Active Song */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2 shrink-0">
+      {/* Primary Global Navigation Bar (48px) */}
+      <header className="h-12 px-4 flex items-center justify-between gap-3 bg-[#111114] border-b border-white/[0.07] shrink-0 z-30">
+        {/* Left: Paradiddle Studio Brand + Main Routes */}
+        <div className="flex items-center gap-5 min-w-0">
+          <button
+            onClick={() => navigate('community')}
+            className="flex items-center gap-2 shrink-0 text-left"
+          >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="text-zinc-100">
               <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeWidth="1.75" />
               <circle cx="12" cy="12" r="3.5" fill="#ff4d2e" />
-              <path d="M5.5 6.5L18.5 17.5M18.5 6.5L5.5 17.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" opacity="0.45" />
+              <path
+                d="M5.5 6.5L18.5 17.5M18.5 6.5L5.5 17.5"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                opacity="0.45"
+              />
             </svg>
-            <span className="text-[13px] font-semibold tracking-tight text-zinc-100 hidden md:inline">
-              Paradidle<span className="text-zinc-500 font-normal">Studio</span>
+            <span className="text-[13px] font-semibold tracking-tight text-zinc-100">
+              Paradiddle <span className="text-zinc-500 font-normal">Studio</span>
             </span>
-          </div>
+          </button>
 
-          <div className="h-4 w-px bg-white/[0.1] hidden md:block" />
-
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xs font-medium text-zinc-100 truncate max-w-[180px] lg:max-w-[260px]">
-              {project.metadata.title}
-            </span>
-            <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">
-              {Math.round(project.metadata.bpm)} BPM
-            </span>
-            {stemsLoading && (
-              <span className="flex items-center gap-1 text-[10px] font-mono text-zinc-400">
-                <Loader2 className="w-3 h-3 animate-spin" /> áudio
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Center: Precision Transport Cluster */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 gap-0.5">
-            <button
-              onClick={() => seekTo(0)}
-              className="p-1.5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
-              title="Voltar ao início"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={togglePlay}
-              disabled={stemsLoading}
-              className={`px-3 py-1 rounded flex items-center gap-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
-                isPlaying
-                  ? 'bg-[#ff4d2e] text-white'
-                  : 'bg-zinc-100 text-zinc-950 hover:bg-white'
-              }`}
-              title="Play / Pause (Espaço ou P)"
-            >
-              {isPlaying ? <Pause className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
-              <span className="hidden sm:inline">{isPlaying ? 'Pausar' : 'Tocar'}</span>
-            </button>
-            <button
-              onClick={stopPlayback}
-              className="p-1.5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
-              title="Parar"
-            >
-              <Square className="w-3 h-3 fill-current" />
-            </button>
-          </div>
-
-          <div className="hidden lg:flex items-center bg-[#09090b] border border-white/[0.08] rounded-md px-2.5 py-1 font-mono tabular-nums text-[11px] text-zinc-200">
-            <span>{formatTime(displayTime)}</span>
-            <span className="text-zinc-600 mx-1">/</span>
-            <span className="text-zinc-500">{formatTime(project.metadata.length)}</span>
-          </div>
-
-          <select
-            value={playbackRate}
-            onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
-            className="hidden sm:block bg-[#09090b] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] font-mono text-zinc-300 focus:outline-none focus:border-white/25"
-            title="Velocidade"
-          >
-            <option value={0.5}>0.50×</option>
-            <option value={0.75}>0.75×</option>
-            <option value={0.9}>0.90×</option>
-            <option value={1.0}>1.00×</option>
-            <option value={1.15}>1.15×</option>
-            <option value={1.25}>1.25×</option>
-          </select>
-
-          <div className="hidden xl:flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5">
-            {(['Easy', 'Medium', 'Hard', 'Expert'] as DifficultyName[]).map((d) => (
+          <nav className="flex items-center gap-1 bg-[#09090b] border border-white/[0.07] rounded-md p-0.5">
+            {(
+              [
+                ['community', 'Comunidade', Users],
+                ['studio', 'Studio 3D', Sliders],
+                ['desktop', 'App Quest 3', Laptop],
+              ] as const
+            ).map(([id, label, Icon]) => (
               <button
-                key={d}
-                onClick={() => setDifficulty(d)}
-                className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                  difficulty === d ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+                key={id}
+                onClick={() => navigate(id)}
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap transition ${
+                  route === id
+                    ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                    : 'text-zinc-400 hover:text-zinc-100'
                 }`}
               >
-                {d}
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
               </button>
             ))}
-          </div>
+          </nav>
         </div>
 
-        {/* Right: Clean Utility Actions */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Right: Quick Publish + Account */}
+        <div className="flex items-center gap-2 shrink-0">
           <button
-            onClick={() => setImportOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition"
+            onClick={handleRequestPublish}
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-[11px] font-semibold transition"
           >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Importar MP3 / MIDI</span>
+            <Globe className="w-3.5 h-3.5" />
+            <span>Publicar</span>
           </button>
 
-          <button
-            onClick={() => setYoutubeOpen((v) => !v)}
-            className={`p-1.5 rounded-md border transition ${
-              youtubeOpen
-                ? 'bg-zinc-800 border-white/20 text-white'
-                : 'bg-transparent border-white/[0.08] text-zinc-400 hover:text-zinc-100 hover:border-white/20'
-            }`}
-            title="YouTube Sync"
-          >
-            <Youtube className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => setExportOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.12] text-zinc-100 text-[11px] font-medium transition"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Exportar</span>
-          </button>
+          {user ? (
+            <div className="flex items-center gap-2 pl-2 border-l border-white/[0.08]">
+              {user.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={user.displayName || 'Avatar'}
+                  className="w-6 h-6 rounded-full border border-white/15 object-cover"
+                />
+              ) : (
+                <div className="w-6 h-6 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-[10px] font-semibold text-zinc-200">
+                  {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <span className="hidden md:inline text-[11px] text-zinc-300 max-w-[120px] truncate">
+                {user.displayName || user.email?.split('@')[0]}
+              </span>
+              <button
+                onClick={() => void signOut(auth)}
+                className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.06]"
+                title="Sair da conta"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <button
+              onClick={() => {
+                setAuthReason(undefined);
+                setPendingPublishAfterAuth(false);
+                setAuthOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-[11px] font-medium transition"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Entrar</span>
+            </button>
+          )}
         </div>
       </header>
 
-      {/* Main Split Workspace */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          <div className="flex-[60] min-h-[280px] relative">
-            <DrumStage3D
-              ref={stageRef}
-              events={activeEvents}
-              bpm={project.metadata.bpm}
-              visualTimeRef={visualTimeRef}
-              hitNoteIdsRef={hitNoteIdsRef}
-              isPlaying={isPlaying}
-              playMode={playMode}
-              onTogglePlayMode={handleTogglePlayMode}
-              onPadHit={handleUserPadHit}
-              playScore={playScore}
-              mutedLanes={mutedLanes}
-            />
+      {/* ROUTE 1: COMMUNITY HUB */}
+      {route === 'community' && (
+        <CommunityView
+          user={user}
+          onOpenInStudio={(proj, cid) => handleProjectLoaded(proj, undefined, cid)}
+          onNavigate={(r) => navigate(r)}
+          onRequestPublish={handleRequestPublish}
+          refreshToken={communityRefreshToken}
+        />
+      )}
+
+      {/* ROUTE 2: DESKTOP QUEST 3 APP DOWNLOAD & GUIDE */}
+      {route === 'desktop' && <DesktopAppView />}
+
+      {/* ROUTE 3: INTEGRATED 3D DRUM STUDIO */}
+      {route === 'studio' && (
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* Compact Studio Transport Sub-Bar (42px) */}
+          <div className="h-11 px-3.5 flex items-center justify-between gap-2 bg-[#0d0d10] border-b border-white/[0.07] shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              {loadingRemoteSong && <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 shrink-0" />}
+              <span className="text-xs font-medium text-zinc-100 truncate max-w-[180px] lg:max-w-[260px]">
+                {project.metadata.title}
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-zinc-500 shrink-0">
+                {Math.round(project.metadata.bpm)} BPM
+              </span>
+              {stemsLoading && (
+                <span className="flex items-center gap-1 text-[10px] font-mono text-zinc-400">
+                  <Loader2 className="w-3 h-3 animate-spin" /> áudio
+                </span>
+              )}
+            </div>
+
+            {/* Transport Cluster */}
+            <div className="flex items-center gap-2">
+              <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 gap-0.5">
+                <button
+                  onClick={() => seekTo(0)}
+                  className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+                  title="Voltar ao início"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={togglePlay}
+                  disabled={stemsLoading}
+                  className={`px-3 py-1 rounded flex items-center gap-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                    isPlaying
+                      ? 'bg-[#ff4d2e] text-white'
+                      : 'bg-zinc-100 text-zinc-950 hover:bg-white'
+                  }`}
+                  title="Play / Pause (Espaço ou P)"
+                >
+                  {isPlaying ? <Pause className="w-3 h-3 fill-current" /> : <Play className="w-3 h-3 fill-current" />}
+                  <span className="hidden sm:inline">{isPlaying ? 'Pausar' : 'Tocar'}</span>
+                </button>
+                <button
+                  onClick={stopPlayback}
+                  className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+                  title="Parar"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                </button>
+              </div>
+
+              <div className="hidden lg:flex items-center bg-[#09090b] border border-white/[0.08] rounded-md px-2 py-1 font-mono tabular-nums text-[11px] text-zinc-200">
+                <span>{formatTime(displayTime)}</span>
+                <span className="text-zinc-600 mx-1">/</span>
+                <span className="text-zinc-500">{formatTime(project.metadata.length)}</span>
+              </div>
+
+              <select
+                value={playbackRate}
+                onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
+                className="hidden sm:block bg-[#09090b] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] font-mono text-zinc-300 focus:outline-none"
+                title="Velocidade"
+              >
+                <option value={0.5}>0.50×</option>
+                <option value={0.75}>0.75×</option>
+                <option value={0.9}>0.90×</option>
+                <option value={1.0}>1.00×</option>
+                <option value={1.15}>1.15×</option>
+                <option value={1.25}>1.25×</option>
+              </select>
+
+              <div className="hidden xl:flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5">
+                {(['Easy', 'Medium', 'Hard', 'Expert'] as DifficultyName[]).map((d) => (
+                  <button
+                    key={d}
+                    onClick={() => setDifficulty(d)}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                      difficulty === d ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+                    }`}
+                  >
+                    {d}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Studio File Actions */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() => setImportOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Importar MP3 / MIDI</span>
+              </button>
+
+              <button
+                onClick={() => setYoutubeOpen((v) => !v)}
+                className={`p-1.5 rounded-md border transition ${
+                  youtubeOpen
+                    ? 'bg-zinc-800 border-white/20 text-white'
+                    : 'bg-transparent border-white/[0.08] text-zinc-400 hover:text-zinc-100'
+                }`}
+                title="YouTube Sync"
+              >
+                <Youtube className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                onClick={() => setExportOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.12] text-zinc-100 text-[11px] font-medium transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Exportar</span>
+              </button>
+            </div>
           </div>
-          <div className="flex-[40] min-h-[210px]">
-            <TimelineEditor
-              events={activeEvents}
-              duration={project.metadata.length}
-              bpm={project.metadata.bpm}
-              currentTimeRef={visualTimeRef}
-              isPlaying={isPlaying}
-              waveform={project.waveform}
-              selectedNoteId={selectedNoteId}
-              onSelectNote={setSelectedNoteId}
-              onSeek={seekTo}
-              onAddNote={handleAddNote}
-              onDeleteNote={handleDeleteNote}
-              onUpdateNote={handleUpdateNote}
-              onPreviewHit={handleUserPadHit}
-              mutedLanes={mutedLanes}
-              onToggleMuteLane={toggleMuteLane}
-              loopRange={loopRange}
-              onSetLoopRange={setLoopRange}
+
+          {/* Studio 3D Stage + Sequencer + Inspector */}
+          <div className="flex flex-1 min-h-0 overflow-hidden">
+            <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+              <div className="flex-[60] min-h-[260px] relative">
+                <DrumStage3D
+                  ref={stageRef}
+                  events={activeEvents}
+                  bpm={project.metadata.bpm}
+                  visualTimeRef={visualTimeRef}
+                  hitNoteIdsRef={hitNoteIdsRef}
+                  isPlaying={isPlaying}
+                  playMode={playMode}
+                  onTogglePlayMode={handleTogglePlayMode}
+                  onPadHit={handleUserPadHit}
+                  playScore={playScore}
+                  mutedLanes={mutedLanes}
+                />
+              </div>
+              <div className="flex-[40] min-h-[200px]">
+                <TimelineEditor
+                  events={activeEvents}
+                  duration={project.metadata.length}
+                  bpm={project.metadata.bpm}
+                  currentTimeRef={visualTimeRef}
+                  isPlaying={isPlaying}
+                  waveform={project.waveform}
+                  selectedNoteId={selectedNoteId}
+                  onSelectNote={setSelectedNoteId}
+                  onSeek={seekTo}
+                  onAddNote={handleAddNote}
+                  onDeleteNote={handleDeleteNote}
+                  onUpdateNote={handleUpdateNote}
+                  onPreviewHit={handleUserPadHit}
+                  mutedLanes={mutedLanes}
+                  onToggleMuteLane={toggleMuteLane}
+                  loopRange={loopRange}
+                  onSetLoopRange={setLoopRange}
+                />
+              </div>
+            </div>
+
+            <StudioSidebar
+              project={project}
+              mixer={mixer}
+              onChangeMixer={(patch) => setMixer((m) => ({ ...m, ...patch }))}
+              kitPreset={kitPreset}
+              kitLoaded={kitLoaded}
+              onChangeKitPreset={setKitPreset}
+              onUpdateMetadata={handleUpdateMetadata}
+              onRetranscribe={handleRetranscribe}
+              retranscribing={retranscribing}
+              midiDevices={midiDevices}
+              midiTracks={midiTracks}
+              onSwitchMidiTrack={handleSwitchMidiTrack}
+              backendOnline={backendOnline}
+              backendDevice={backendDevice}
             />
           </div>
         </div>
+      )}
 
-        <StudioSidebar
-          project={project}
-          mixer={mixer}
-          onChangeMixer={(patch) => setMixer((m) => ({ ...m, ...patch }))}
-          kitPreset={kitPreset}
-          kitLoaded={kitLoaded}
-          onChangeKitPreset={setKitPreset}
-          onUpdateMetadata={handleUpdateMetadata}
-          onRetranscribe={handleRetranscribe}
-          retranscribing={retranscribing}
-          midiDevices={midiDevices}
-          midiTracks={midiTracks}
-          onSwitchMidiTrack={handleSwitchMidiTrack}
-          backendOnline={backendOnline}
-          backendDevice={backendDevice}
-        />
-      </div>
+      {/* Modals */}
+      <AuthModal
+        isOpen={authOpen}
+        onClose={() => {
+          setAuthOpen(false);
+          setPendingPublishAfterAuth(false);
+        }}
+        reason={authReason}
+      />
+
+      <PublishModal
+        isOpen={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        user={user}
+        project={project}
+        activeDifficulty={difficulty}
+        onRequireAuth={() => {
+          setPublishOpen(false);
+          setPendingPublishAfterAuth(true);
+          setAuthOpen(true);
+        }}
+        onPublished={() => setCommunityRefreshToken((n) => n + 1)}
+      />
 
       <ImportModal
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
-        onProjectLoaded={handleProjectLoaded}
+        onProjectLoaded={(p, tr) => handleProjectLoaded(p, tr)}
         backendOnline={backendOnline}
         backendDevice={backendDevice}
       />
@@ -918,7 +1087,7 @@ export default function App() {
       />
 
       <YouTubeSyncPanel
-        isOpen={youtubeOpen}
+        isOpen={youtubeOpen && route === 'studio'}
         onClose={() => setYoutubeOpen(false)}
         youtubeUrl={project.metadata.youtube_url}
         offsetMs={project.metadata.youtube_offset_ms}

@@ -8,7 +8,8 @@ import {
   query,
   Timestamp,
 } from 'firebase/firestore';
-import { db, functions, httpsCallable, User } from './config';
+import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
+import { db, functions, httpsCallable, storage, User } from './config';
 import {
   BpmPoint,
   CanonicalDrumId,
@@ -17,6 +18,11 @@ import {
   ProjectData,
 } from '../types/paradiddle';
 import { DEFAULT_TRANSCRIPTION_OPTIONS } from '../utils/drumKitConfig';
+import {
+  MAX_STORAGE_AUDIO_BYTES,
+  MAX_STORAGE_MIDI_BYTES,
+  resolveCanonicalAudioSlot,
+} from '../utils/localMediaStore';
 
 export const SONG_GENRES = [
   'Rock',
@@ -31,6 +37,18 @@ export const SONG_GENRES = [
 ] as const;
 
 export type SongGenre = (typeof SONG_GENRES)[number];
+
+export interface CommunitySongMedia {
+  songUrl?: string;
+  songFileName?: string;
+  songSizeBytes?: number;
+  drumsUrl?: string;
+  drumsFileName?: string;
+  drumsSizeBytes?: number;
+  midiUrl?: string;
+  midiFileName?: string;
+  midiSizeBytes?: number;
+}
 
 export interface CommunitySongMeta {
   id: string;
@@ -52,7 +70,17 @@ export interface CommunitySongMeta {
   authorPhoto: string;
   pieceStats: Record<string, number>;
   downloads: number;
+  media: CommunitySongMedia;
   createdAtMs: number;
+}
+
+export interface PublishMediaFiles {
+  songBlob?: Blob | null;
+  songFileName?: string;
+  drumsBlob?: Blob | null;
+  drumsFileName?: string;
+  midiBlob?: Blob | null;
+  midiFileName?: string;
 }
 
 export interface PublishSongInput {
@@ -71,6 +99,7 @@ export interface PublishSongInput {
   calibrationOffsetMs: number;
   events: DrumHit[];
   bpmEvents: BpmPoint[];
+  mediaFiles?: PublishMediaFiles;
 }
 
 export interface UserPublishQuota {
@@ -99,6 +128,22 @@ interface FirebaseFunctionsErrorShape {
   };
 }
 
+function parseMediaField(raw: unknown): CommunitySongMedia {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const m = raw as Record<string, unknown>;
+  const out: CommunitySongMedia = {};
+  if (typeof m.songUrl === 'string' && m.songUrl) out.songUrl = m.songUrl;
+  if (typeof m.songFileName === 'string' && m.songFileName) out.songFileName = m.songFileName;
+  if (typeof m.songSizeBytes === 'number') out.songSizeBytes = m.songSizeBytes;
+  if (typeof m.drumsUrl === 'string' && m.drumsUrl) out.drumsUrl = m.drumsUrl;
+  if (typeof m.drumsFileName === 'string' && m.drumsFileName) out.drumsFileName = m.drumsFileName;
+  if (typeof m.drumsSizeBytes === 'number') out.drumsSizeBytes = m.drumsSizeBytes;
+  if (typeof m.midiUrl === 'string' && m.midiUrl) out.midiUrl = m.midiUrl;
+  if (typeof m.midiFileName === 'string' && m.midiFileName) out.midiFileName = m.midiFileName;
+  if (typeof m.midiSizeBytes === 'number') out.midiSizeBytes = m.midiSizeBytes;
+  return out;
+}
+
 /** Extract clean PT-BR messages (including rate-limit & quota info) from Callable Functions errors */
 export function extractFunctionError(err: unknown, fallback = 'Erro ao comunicar com o servidor.'): {
   message: string;
@@ -114,7 +159,6 @@ export function extractFunctionError(err: unknown, fallback = 'Erro ao comunicar
   const isRateLimited = code === 'functions/resource-exhausted';
 
   const rawMsg = typeof e.message === 'string' ? e.message.trim() : '';
-  // Firebase callable errors put the custom server message directly in err.message
   if (rawMsg && !/^FirebaseError:\s*internal$/i.test(rawMsg) && rawMsg !== 'internal') {
     return {
       message: rawMsg.replace(/^FirebaseError:\s*/i, ''),
@@ -126,8 +170,8 @@ export function extractFunctionError(err: unknown, fallback = 'Erro ao comunicar
   if (code === 'functions/unauthenticated') {
     return { message: 'Faça login para executar esta ação.', retryAfterSec: 0, isRateLimited: false };
   }
-  if (code === 'functions/permission-denied') {
-    return { message: 'Sem permissão para alterar esta música.', retryAfterSec: 0, isRateLimited: false };
+  if (code === 'functions/permission-denied' || code === 'storage/unauthorized') {
+    return { message: 'Sem permissão para alterar ou enviar este arquivo.', retryAfterSec: 0, isRateLimited: false };
   }
   if (isRateLimited) {
     return {
@@ -160,7 +204,6 @@ export function compressCoverImage(file: File, maxSize = 400): Promise<string> {
           reject(new Error('Canvas indisponível.'));
           return;
         }
-        // Center square crop
         const side = Math.min(img.width, img.height);
         const sx = (img.width - side) / 2;
         const sy = (img.height - side) / 2;
@@ -186,7 +229,6 @@ export function generateCoverDataUrl(title: string, artist: string, bpm: number)
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Deterministic subtle studio hue from title
   let hash = 0;
   for (let i = 0; i < title.length; i++) hash = (hash * 31 + title.charCodeAt(i)) | 0;
   const accents = ['#ff4d2e', '#f59e0b', '#10b981', '#38bdf8', '#a855f7', '#ec4899'];
@@ -195,7 +237,6 @@ export function generateCoverDataUrl(title: string, artist: string, bpm: number)
   ctx.fillStyle = '#111114';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle concentric vinyl grooves
   const cx = size / 2;
   const cy = size * 0.43;
   for (let r = 132; r >= 48; r -= 14) {
@@ -216,7 +257,6 @@ export function generateCoverDataUrl(title: string, artist: string, bpm: number)
   ctx.fillStyle = '#111114';
   ctx.fill();
 
-  // Bottom editorial band
   ctx.fillStyle = '#09090b';
   ctx.fillRect(0, 290, size, 110);
   ctx.fillStyle = accent;
@@ -280,6 +320,7 @@ export async function listCommunitySongs(maxItems = 80): Promise<CommunitySongMe
       authorPhoto: String(d.authorPhoto || ''),
       pieceStats: (d.pieceStats as Record<string, number>) || {},
       downloads: Number(d.downloads || 0),
+      media: parseMediaField(d.media),
       createdAtMs: ts,
     });
   });
@@ -300,6 +341,7 @@ export async function loadCommunitySongFull(
 
   const d = songSnap.data();
   const c = chartSnap.exists() ? chartSnap.data() : { events: [], bpmEvents: [], calibrationOffsetMs: 0 };
+  const media = parseMediaField(d.media);
 
   const ts = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
   const meta: CommunitySongMeta = {
@@ -322,10 +364,10 @@ export async function loadCommunitySongFull(
     authorPhoto: String(d.authorPhoto || ''),
     pieceStats: (d.pieceStats as Record<string, number>) || {},
     downloads: Number(d.downloads || 0),
+    media,
     createdAtMs: ts,
   };
 
-  // Decode compact stored events {t, i, v, l} or full objects
   const rawEvents = Array.isArray(c.events) ? c.events : [];
   const events: DrumHit[] = rawEvents.map((raw: unknown, idx: number) => {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -366,7 +408,7 @@ export async function loadCommunitySongFull(
 
   const project: ProjectData = {
     project_id: `community_${songSnap.id}`,
-    source_type: 'rlrr',
+    source_type: media.songUrl ? 'audio' : media.midiUrl ? 'midi' : 'rlrr',
     metadata: {
       title: meta.title,
       artist: meta.artist,
@@ -381,7 +423,14 @@ export async function loadCommunitySongFull(
     },
     events,
     bpm_events: bpmEvents,
-    stems: {},
+    stems: {
+      song: media.songUrl || null,
+      drums: media.drumsUrl || null,
+      midi: media.midiUrl || null,
+      songFileName: media.songFileName,
+      drumsFileName: media.drumsFileName,
+      midiFileName: media.midiFileName,
+    },
     waveform: { drums: [], song: [], duration: length, peaks_per_second: 20 },
     options: DEFAULT_TRANSCRIPTION_OPTIONS,
     has_activations: false,
@@ -397,6 +446,10 @@ const publishSongFn = httpsCallable<Record<string, unknown>, { songId: string }>
   functions,
   'publishSong',
 );
+const finalizeSongMediaFn = httpsCallable<
+  Record<string, unknown>,
+  { ok: boolean; media: CommunitySongMedia }
+>(functions, 'finalizeSongMedia');
 const updateSongFn = httpsCallable<Record<string, unknown>, { ok: boolean; songId: string }>(
   functions,
   'updateSong',
@@ -423,10 +476,60 @@ export async function fetchUserPublishQuota(): Promise<UserPublishQuota | null> 
   }
 }
 
-export async function publishCommunitySong(_user: User, input: PublishSongInput): Promise<string> {
+function uploadBlobWithProgress(
+  path: string,
+  blob: Blob,
+  contentType: string,
+  onPct: (pct: number) => void,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fileRef = storageRef(storage, path);
+    const task = uploadBytesResumable(fileRef, blob, {
+      contentType,
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        if (snap.totalBytes > 0) {
+          onPct((snap.bytesTransferred / snap.totalBytes) * 100);
+        }
+      },
+      (err) => reject(err),
+      async () => {
+        try {
+          const url = await getDownloadURL(task.snapshot.ref);
+          resolve(url);
+        } catch (err) {
+          reject(err);
+        }
+      },
+    );
+  });
+}
+
+export async function publishCommunitySong(
+  _user: User,
+  input: PublishSongInput,
+  onProgress?: (pct: number, label: string) => void,
+): Promise<string> {
   if (!input.events.length) {
     throw new Error('A partitura precisa ter pelo menos 1 nota de bateria.');
   }
+
+  // Validate media file sizes up front before consuming a publish quota slot
+  const mf = input.mediaFiles;
+  if (mf?.songBlob && mf.songBlob.size > MAX_STORAGE_AUDIO_BYTES) {
+    throw new Error('O arquivo de áudio excede o limite de 25 MB.');
+  }
+  if (mf?.drumsBlob && mf.drumsBlob.size > MAX_STORAGE_AUDIO_BYTES) {
+    throw new Error('O stem de bateria excede o limite de 25 MB.');
+  }
+  if (mf?.midiBlob && mf.midiBlob.size > MAX_STORAGE_MIDI_BYTES) {
+    throw new Error('O arquivo MIDI excede o limite de 2 MB.');
+  }
+
+  const hasAnyMedia = Boolean(mf?.songBlob || mf?.drumsBlob || mf?.midiBlob);
 
   const cappedEvents = input.events.slice(0, 18000);
   const compactEvents = cappedEvents.map((e) => ({
@@ -459,6 +562,8 @@ export async function publishCommunitySong(_user: User, input: PublishSongInput)
     Math.min(3600, Number(Math.max(input.duration || 0, lastNoteTime + 1).toFixed(2))),
   );
 
+  onProgress?.(10, 'Validando partitura e criando registro...');
+
   const res = await publishSongFn({
     title: safeTitle,
     artist: safeArtist,
@@ -475,9 +580,72 @@ export async function publishCommunitySong(_user: User, input: PublishSongInput)
     calibrationOffsetMs: Math.max(-5000, Math.min(5000, Math.round(input.calibrationOffsetMs || 0))),
     events: compactEvents,
     bpmEvents,
+    expectMediaUpload: hasAnyMedia,
   });
 
-  return res.data.songId;
+  const songId = res.data.songId;
+
+  // Step 2: Upload MP3/OGG/WAV/MIDI into Firebase Storage under the 10-min ticket window
+  if (hasAnyMedia && mf) {
+    const tasks: Array<{
+      slot: 'song' | 'drums' | 'midi';
+      fileName: string;
+      contentType: string;
+      blob: Blob;
+    }> = [];
+
+    if (mf.songBlob) {
+      const resolved = resolveCanonicalAudioSlot(
+        mf.songFileName || 'song.mp3',
+        mf.songBlob.type || 'audio/mpeg',
+        'song',
+      );
+      tasks.push({ slot: 'song', ...resolved, blob: mf.songBlob });
+    }
+    if (mf.drumsBlob) {
+      const resolved = resolveCanonicalAudioSlot(
+        mf.drumsFileName || 'drums.ogg',
+        mf.drumsBlob.type || 'audio/ogg',
+        'drums',
+      );
+      tasks.push({ slot: 'drums', ...resolved, blob: mf.drumsBlob });
+    }
+    if (mf.midiBlob) {
+      tasks.push({
+        slot: 'midi',
+        fileName: 'original.mid',
+        contentType: 'audio/midi',
+        blob: mf.midiBlob,
+      });
+    }
+
+    const finalizePayload: Record<string, unknown> = { songId };
+    const totalBytes = tasks.reduce((acc, t) => acc + t.blob.size, 0) || 1;
+    let completedBytes = 0;
+
+    for (const t of tasks) {
+      const url = await uploadBlobWithProgress(
+        `songs/${songId}/${t.fileName}`,
+        t.blob,
+        t.contentType,
+        (filePct) => {
+          const uploadedSoFar = completedBytes + (filePct / 100) * t.blob.size;
+          const overall = Math.round(15 + (uploadedSoFar / totalBytes) * 75);
+          onProgress?.(overall, `Enviando ${t.fileName} para o Firebase Storage (${Math.round(filePct)}%)...`);
+        },
+      );
+      completedBytes += t.blob.size;
+      if (t.slot === 'song') finalizePayload.songFile = { fileName: t.fileName, downloadUrl: url };
+      if (t.slot === 'drums') finalizePayload.drumsFile = { fileName: t.fileName, downloadUrl: url };
+      if (t.slot === 'midi') finalizePayload.midiFile = { fileName: t.fileName, downloadUrl: url };
+    }
+
+    onProgress?.(94, 'Verificando arquivos no servidor...');
+    await finalizeSongMediaFn(finalizePayload);
+  }
+
+  onProgress?.(100, 'Publicada com sucesso!');
+  return songId;
 }
 
 export async function updateCommunitySong(
@@ -521,7 +689,6 @@ export async function incrementSongDownloads(songId: string): Promise<RecordDown
     const res = await recordDownloadFn({ songId });
     return res.data;
   } catch {
-    // non-fatal — download ZIP already succeeded locally
     return null;
   }
 }

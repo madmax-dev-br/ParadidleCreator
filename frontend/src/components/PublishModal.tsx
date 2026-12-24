@@ -3,11 +3,13 @@ import {
   Check,
   Clock,
   Copy,
+  FileAudio,
   FileMusic,
   Globe,
   ImagePlus,
   Loader2,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
 import { DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
@@ -18,10 +20,17 @@ import {
   fetchUserPublishQuota,
   generateCoverDataUrl,
   publishCommunitySong,
+  PublishMediaFiles,
   SONG_GENRES,
   UserPublishQuota,
 } from '../firebase/communityService';
 import { parseMidiClient, parseRlrrClient } from '../utils/browserEngine';
+import {
+  formatBytesCompact,
+  getProjectMedia,
+  MAX_STORAGE_AUDIO_BYTES,
+  MAX_STORAGE_MIDI_BYTES,
+} from '../utils/localMediaStore';
 
 interface PublishModalProps {
   isOpen: boolean;
@@ -56,12 +65,23 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [customEvents, setCustomEvents] = useState<DrumHit[] | null>(null);
   const [customChartLabel, setCustomChartLabel] = useState<string | null>(null);
 
+  // Audio / MIDI Storage attachments
+  const [attachedAudioFile, setAttachedAudioFile] = useState<File | null>(null);
+  const [attachedMidiFile, setAttachedMidiFile] = useState<File | null>(null);
+  const [includeProjectAudio, setIncludeProjectAudio] = useState(true);
+  const [includeProjectMidi, setIncludeProjectMidi] = useState(true);
+
   const [publishing, setPublishing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ pct: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishedId, setPublishedId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [quota, setQuota] = useState<UserPublishQuota | null>(null);
   const [cooldownSec, setCooldownSec] = useState<number>(0);
+
+  const localMedia = getProjectMedia(project.project_id);
+  const hasProjectAudio = Boolean(localMedia?.songBlob || project.stems?.song || project.stems?.drums);
+  const hasProjectMidi = Boolean(localMedia?.midiBlob || project.stems?.midi);
 
   useEffect(() => {
     if (isOpen) {
@@ -75,6 +95,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
       setCustomEvents(null);
       setCustomChartLabel(null);
+      setAttachedAudioFile(null);
+      setAttachedMidiFile(null);
+      setIncludeProjectAudio(true);
+      setIncludeProjectMidi(true);
+      setUploadProgress(null);
       setError(null);
       setPublishedId(null);
       setCopied(false);
@@ -121,10 +146,15 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     setError(null);
     try {
       if (file.name.toLowerCase().endsWith('.mid') || file.name.toLowerCase().endsWith('.midi')) {
+        if (file.size > MAX_STORAGE_MIDI_BYTES) {
+          setError('Arquivo MIDI excede o limite de 2 MB.');
+          return;
+        }
         const parsed = parseMidiClient(await file.arrayBuffer(), file.name.replace(/\.[^.]+$/, ''));
         setCustomEvents(parsed.events);
         setBpm(Math.round(parsed.metadata.bpm));
         setCustomChartLabel(`${file.name} (${parsed.events.length} notas)`);
+        setAttachedMidiFile(file);
       } else {
         const parsed = parseRlrrClient(await file.text(), file.name.replace(/\.[^.]+$/, ''));
         setCustomEvents(parsed.events);
@@ -136,6 +166,81 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Arquivo de partitura inválido.');
     }
+  };
+
+  const handleAudioAttachment = (file: File | null) => {
+    if (!file) return;
+    setError(null);
+    if (file.size > MAX_STORAGE_AUDIO_BYTES) {
+      setError('O arquivo de áudio excede o limite máximo de 25 MB.');
+      return;
+    }
+    setAttachedAudioFile(file);
+  };
+
+  const handleMidiAttachment = (file: File | null) => {
+    if (!file) return;
+    setError(null);
+    if (file.size > MAX_STORAGE_MIDI_BYTES) {
+      setError('O arquivo MIDI excede o limite máximo de 2 MB.');
+      return;
+    }
+    setAttachedMidiFile(file);
+  };
+
+  const resolveMediaFilesForUpload = async (): Promise<PublishMediaFiles> => {
+    const out: PublishMediaFiles = {};
+
+    if (attachedAudioFile) {
+      out.songBlob = attachedAudioFile;
+      out.songFileName = attachedAudioFile.name;
+    } else if (includeProjectAudio) {
+      if (localMedia?.songBlob) {
+        out.songBlob = localMedia.songBlob;
+        out.songFileName = localMedia.songFileName || project.stems?.songFileName || 'song.mp3';
+      } else if (project.stems?.song) {
+        setUploadProgress({ pct: 5, label: 'Preparando áudio da música...' });
+        const resp = await fetch(project.stems.song);
+        if (resp.ok) {
+          const blob = await resp.blob();
+          out.songBlob = blob;
+          const inferredName =
+            project.stems.songFileName ||
+            (project.stems.song.includes('.ogg') ? 'song.ogg' : 'song.mp3');
+          out.songFileName = inferredName;
+        }
+      }
+
+      if (localMedia?.drumsBlob) {
+        out.drumsBlob = localMedia.drumsBlob;
+        out.drumsFileName = localMedia.drumsFileName || 'drums.ogg';
+      } else if (project.stems?.drums) {
+        setUploadProgress({ pct: 8, label: 'Preparando stem de bateria...' });
+        const resp = await fetch(project.stems.drums);
+        if (resp.ok) {
+          out.drumsBlob = await resp.blob();
+          out.drumsFileName = project.stems.drumsFileName || 'drums.ogg';
+        }
+      }
+    }
+
+    if (attachedMidiFile) {
+      out.midiBlob = attachedMidiFile;
+      out.midiFileName = attachedMidiFile.name;
+    } else if (includeProjectMidi) {
+      if (localMedia?.midiBlob) {
+        out.midiBlob = localMedia.midiBlob;
+        out.midiFileName = localMedia.midiFileName || 'original.mid';
+      } else if (project.stems?.midi) {
+        const resp = await fetch(project.stems.midi);
+        if (resp.ok) {
+          out.midiBlob = await resp.blob();
+          out.midiFileName = project.stems.midiFileName || 'original.mid';
+        }
+      }
+    }
+
+    return out;
   };
 
   const handlePublish = async (e: React.FormEvent) => {
@@ -155,24 +260,31 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
     setPublishing(true);
     setError(null);
+    setUploadProgress({ pct: 4, label: 'Preparando arquivos...' });
     try {
-      const newId = await publishCommunitySong(user, {
-        title: title.trim(),
-        artist: artist.trim(),
-        album: album.trim(),
-        genre,
-        description: description.trim(),
-        coverDataUrl: previewCover,
-        bpm: Number(bpm) || 120,
-        duration: project.metadata.length || 0,
-        difficulty,
-        complexity,
-        youtubeUrl: youtubeUrl.trim(),
-        youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
-        calibrationOffsetMs: project.metadata.calibration_offset_ms || 0,
-        events: eventsToPublish,
-        bpmEvents: project.bpm_events,
-      });
+      const mediaFiles = await resolveMediaFilesForUpload();
+      const newId = await publishCommunitySong(
+        user,
+        {
+          title: title.trim(),
+          artist: artist.trim(),
+          album: album.trim(),
+          genre,
+          description: description.trim(),
+          coverDataUrl: previewCover,
+          bpm: Number(bpm) || 120,
+          duration: project.metadata.length || 0,
+          difficulty,
+          complexity,
+          youtubeUrl: youtubeUrl.trim(),
+          youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
+          calibrationOffsetMs: project.metadata.calibration_offset_ms || 0,
+          events: eventsToPublish,
+          bpmEvents: project.bpm_events,
+          mediaFiles,
+        },
+        (pct, label) => setUploadProgress({ pct, label }),
+      );
       setPublishedId(newId);
       onPublished(newId);
     } catch (err) {
@@ -190,17 +302,39 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     ? `${window.location.origin}${window.location.pathname}#/studio/${publishedId}`
     : '';
 
+  const activeAudioSummary = attachedAudioFile
+    ? `${attachedAudioFile.name} (${formatBytesCompact(attachedAudioFile.size)})`
+    : includeProjectAudio && hasProjectAudio
+      ? localMedia?.songBlob
+        ? `${localMedia.songFileName || 'Áudio importado'} (${formatBytesCompact(localMedia.songBlob.size)})`
+        : project.stems?.drums
+          ? 'Stems separados do Studio (song.ogg + drums.ogg)'
+          : project.stems?.songFileName || 'Áudio ativo do Studio'
+      : null;
+
+  const activeMidiSummary = attachedMidiFile
+    ? `${attachedMidiFile.name} (${formatBytesCompact(attachedMidiFile.size)})`
+    : includeProjectMidi && hasProjectMidi
+      ? localMedia?.midiBlob
+        ? `${localMedia.midiFileName || 'original.mid'} (${formatBytesCompact(localMedia.midiBlob.size)})`
+        : project.stems?.midiFileName || 'MIDI ativo do Studio'
+      : null;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-      <div className="w-full max-w-2xl bg-[#111114] border border-white/[0.1] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-2xl bg-[#111114] border border-white/[0.1] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.07]">
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Publicar Música na Comunidade</h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              Qualquer pessoa poderá tocar em tempo real no Studio 3D, editar e baixar para o Quest 3.
+              Partitura, capa e áudio/MIDI salvos no Firebase para tocar ao vivo no Studio 3D e baixar no Quest 3.
             </p>
           </div>
-          <button onClick={onClose} className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06]">
+          <button
+            onClick={onClose}
+            disabled={publishing}
+            className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-35"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -412,11 +546,94 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               </label>
             </div>
 
+            {/* Audio & MIDI Storage Box */}
+            <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Arquivos no Firebase Storage (Áudio / MIDI)
+                </span>
+                <span className="text-[10px] font-mono text-zinc-500">MP3/OGG/WAV até 25 MB · MIDI até 2 MB</span>
+              </div>
+
+              {/* Audio row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.05]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileAudio className={`w-4 h-4 shrink-0 ${activeAudioSummary ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                  <div className="min-w-0">
+                    <div className="text-xs text-zinc-200 truncate">
+                      {activeAudioSummary || 'Nenhum áudio anexado (apenas bateria 3D)'}
+                    </div>
+                    <div className="text-[10px] text-zinc-500">
+                      Toca sincronizado no Studio 3D e entra automaticamente no ZIP e Quest 3.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {activeAudioSummary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachedAudioFile(null);
+                        setIncludeProjectAudio(false);
+                      }}
+                      className="p-1.5 rounded bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300"
+                      title="Remover áudio deste envio"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <label className="px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer">
+                    <input
+                      type="file"
+                      accept=".mp3,.ogg,.wav,.m4a,audio/*"
+                      className="hidden"
+                      onChange={(e) => handleAudioAttachment(e.target.files?.[0] || null)}
+                    />
+                    {activeAudioSummary ? 'Trocar Áudio' : 'Anexar MP3/OGG'}
+                  </label>
+                </div>
+              </div>
+
+              {/* MIDI row */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileMusic className={`w-4 h-4 shrink-0 ${activeMidiSummary ? 'text-sky-400' : 'text-zinc-500'}`} />
+                  <div className="text-xs text-zinc-300 truncate">
+                    {activeMidiSummary || 'MIDI original opcional (já geramos .mid da partitura no ZIP)'}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {activeMidiSummary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAttachedMidiFile(null);
+                        setIncludeProjectMidi(false);
+                      }}
+                      className="p-1.5 rounded bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300"
+                      title="Remover MIDI original"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <label className="px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer">
+                    <input
+                      type="file"
+                      accept=".mid,.midi"
+                      className="hidden"
+                      onChange={(e) => handleMidiAttachment(e.target.files?.[0] || null)}
+                    />
+                    {activeMidiSummary ? 'Trocar .mid' : 'Anexar .mid'}
+                  </label>
+                </div>
+              </div>
+            </div>
+
             {/* YouTube Sync Optional */}
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2.5">
               <div>
                 <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                  Link do YouTube (opcional — sincroniza a música ao vivo no site)
+                  Link do YouTube (opcional)
                 </label>
                 <input
                   value={youtubeUrl}
@@ -452,6 +669,24 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               />
             </div>
 
+            {publishing && uploadProgress && (
+              <div className="rounded-lg bg-[#09090b] border border-white/[0.09] p-3 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="flex items-center gap-2 text-zinc-200">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff4d2e]" />
+                    {uploadProgress.label}
+                  </span>
+                  <span className="font-mono text-zinc-400">{Math.round(uploadProgress.pct)}%</span>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-[#ff4d2e] transition-all duration-200"
+                    style={{ width: `${Math.max(5, uploadProgress.pct)}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
             {error && (
               <div className="rounded-md bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
                 {error}
@@ -476,7 +711,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3.5 py-1.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100"
+                  disabled={publishing}
+                  className="px-3.5 py-1.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
                 >
                   Cancelar
                 </button>
@@ -493,7 +729,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     <Globe className="w-3.5 h-3.5" />
                   )}
                   {publishing
-                    ? 'Validando e publicando...'
+                    ? 'Publicando...'
                     : cooldownSec > 0
                       ? `Aguarde ${cooldownSec}s`
                       : 'Publicar na Comunidade'}

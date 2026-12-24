@@ -1,0 +1,76 @@
+rules_version = '2';
+
+// ===============================================================
+// Cloud Storage Security Rules — Paradiddle Studio
+// ===============================================================
+//
+// Architecture:
+//   - Public read on `/songs/{songId}/{fileName}` so anyone can play
+//     community tracks in Studio 3D, download full `.zip` packages,
+//     and sync audio to Meta Quest 3 without signing in.
+//   - Direct client writes are gated by a 10-minute `mediaUploadUntil`
+//     upload ticket written onto `/songs/{songId}` EXCLUSIVELY by our
+//     rate-limited Cloud Function (`publishSong`, Admin SDK).
+//   - Strict filename whitelist, create-only (no overwrite loops),
+//     MIME whitelist, and hard size caps (25 MB audio, 2 MB MIDI).
+//   - Deletion is handled server-side by the `deleteSong` Cloud Function
+//     via Admin SDK so orphaned Storage files are never left behind.
+// ===============================================================
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isValidAudioFile(fileName) {
+      return fileName in [
+        'song.mp3', 'song.ogg', 'song.wav', 'song.m4a',
+        'drums.ogg', 'drums.mp3'
+      ] &&
+      request.resource.size > 0 &&
+      request.resource.size <= 25 * 1024 * 1024 &&
+      request.resource.contentType != null &&
+      request.resource.contentType.matches('^audio/.*');
+    }
+
+    function isValidMidiFile(fileName) {
+      return fileName == 'original.mid' &&
+      request.resource.size > 0 &&
+      request.resource.size <= 2 * 1024 * 1024 &&
+      request.resource.contentType != null &&
+      request.resource.contentType in [
+        'audio/midi',
+        'audio/x-midi',
+        'audio/mid',
+        'application/x-midi',
+        'application/octet-stream'
+      ];
+    }
+
+    function hasActiveUploadTicket(songId) {
+      let song = firestore.get(/databases/(default)/documents/songs/$(songId));
+      return request.auth != null &&
+        song != null &&
+        song.data.authorUid == request.auth.uid &&
+        'mediaUploadUntil' in song.data &&
+        song.data.mediaUploadUntil is timestamp &&
+        request.time < song.data.mediaUploadUntil;
+    }
+
+    match /songs/{songId}/{fileName} {
+      // Public read for Studio 3D audio playback, ZIP downloads, and Quest 3 USB sync
+      allow read: if true;
+
+      // Create-only within rate-limited Cloud Function's 10-minute ticket window
+      allow create: if resource == null &&
+        hasActiveUploadTicket(songId) &&
+        (isValidAudioFile(fileName) || isValidMidiFile(fileName));
+
+      // Updates and client deletes denied — managed atomically via Cloud Functions Admin SDK
+      allow update, delete: if false;
+    }
+
+    // Default deny fallback
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

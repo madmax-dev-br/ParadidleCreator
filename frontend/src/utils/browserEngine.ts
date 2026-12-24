@@ -115,29 +115,42 @@ export function buildRlrrJsonClient(
   events: DrumHit[],
   bpmEvents: BpmPoint[],
   difficulty: DifficultyName,
-  includeAudioNames = false,
+  audioOptions: boolean | { songTrack?: string; drumTrack?: string; previewTrack?: string } = false,
 ): string {
   const filtered = filterDifficultyShared(events, difficulty);
   const lastTime = filtered.length ? filtered[filtered.length - 1].time : 0;
   const length = Number(Math.max(metadata.length || 0, lastTime + 1).toFixed(4));
   const compMap: Record<DifficultyName, number> = { Easy: 1, Medium: 2, Hard: 4, Expert: 5 };
 
+  let songTracks: string[] = [];
+  let drumTracks: string[] = [];
+  let songPreview = '';
+  if (audioOptions === true) {
+    songTracks = ['song.ogg'];
+    drumTracks = ['drums.ogg'];
+    songPreview = 'preview.ogg';
+  } else if (audioOptions && typeof audioOptions === 'object') {
+    if (audioOptions.songTrack) songTracks = [audioOptions.songTrack];
+    if (audioOptions.drumTrack) drumTracks = [audioOptions.drumTrack];
+    if (audioOptions.previewTrack) songPreview = audioOptions.previewTrack;
+  }
+
   const obj = {
     version: 0.7,
-    authoringTool: 'ParadidleCreator Studio 2.0',
+    authoringTool: 'Paradiddle Studio',
     recordingMetadata: {
       title: metadata.title || 'Untitled Song',
-      description: metadata.description || 'Generated with ParadidleCreator Studio',
+      description: metadata.description || 'Generated with Paradiddle Studio',
       coverImagePath: 'cover.png',
       artist: metadata.artist || 'Unknown Artist',
-      creator: metadata.creator || 'ParadidleCreator',
+      creator: metadata.creator || 'Paradiddle Studio',
       length,
       complexity: compMap[difficulty] ?? metadata.complexity ?? 3,
     },
     audioFileData: {
-      songTracks: includeAudioNames ? ['song.ogg'] : [],
-      drumTracks: includeAudioNames ? ['drums.ogg'] : [],
-      songPreview: includeAudioNames ? 'preview.ogg' : '',
+      songTracks,
+      drumTracks,
+      songPreview,
       calibrationOffset: Math.round(metadata.calibration_offset_ms || 0),
     },
     instruments: DEFAULT_PARADIDDLE_KIT,

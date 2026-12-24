@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getStorage } from 'firebase-admin/storage';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
 import {
@@ -16,12 +17,15 @@ import {
   validateSongMetadata,
 } from './validation';
 
-initializeApp();
+const STORAGE_BUCKET = 'paradiddle-studio.firebasestorage.app';
+
+initializeApp({ storageBucket: STORAGE_BUCKET });
 const db = getFirestore();
 const adminAuth = getAuth();
+const adminStorage = getStorage();
 
 // Global cost & latency guardrails:
-// - Co-located with Firestore `(default)` in southamerica-east1 (São Paulo)
+// - Co-located with Firestore `(default)` and Storage bucket in southamerica-east1 (São Paulo)
 // - Hard cap of 10 concurrent Cloud Run instances prevents runaway Blaze billing
 setGlobalOptions({
   region: 'southamerica-east1',
@@ -50,10 +54,12 @@ const PUBLISH_HOURLY_LIMIT = 5;
 const PUBLISH_DAILY_LIMIT = 15;
 const PUBLISH_IP_HOURLY_LIMIT = 10;
 const PUBLISH_DEDUP_TTL_MS = 10 * 60 * 1000; // 10 min duplicate-submit guard
+const MEDIA_UPLOAD_WINDOW_MS = 10 * 60 * 1000; // 10 min Storage upload ticket
 
 const UPDATE_COOLDOWN_MS = 10 * 1000; // 10s
 const UPDATE_HOURLY_LIMIT = 20;
 const DELETE_HOURLY_LIMIT = 20;
+const FINALIZE_MEDIA_HOURLY_LIMIT = 30;
 
 const DOWNLOAD_IP_BURST_LIMIT = 30; // per minute per IP
 const DOWNLOAD_DEDUP_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours per IP per song
@@ -61,6 +67,30 @@ const DOWNLOAD_DEDUP_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours per IP per song
 const ONE_MINUTE_MS = 60 * 1000;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+// Media Validation Whitelists (mirrored in storage.rules)
+const ALLOWED_SONG_AUDIO_FILES = new Set(['song.mp3', 'song.ogg', 'song.wav', 'song.m4a']);
+const ALLOWED_DRUMS_AUDIO_FILES = new Set(['drums.ogg', 'drums.mp3']);
+const ALLOWED_MIDI_FILES = new Set(['original.mid']);
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_MIDI_BYTES = 2 * 1024 * 1024;
+
+interface MediaSlotInput {
+  fileName: string;
+  downloadUrl: string;
+}
+
+export interface VerifiedSongMedia {
+  songUrl?: string;
+  songFileName?: string;
+  songSizeBytes?: number;
+  drumsUrl?: string;
+  drumsFileName?: string;
+  drumsSizeBytes?: number;
+  midiUrl?: string;
+  midiFileName?: string;
+  midiSizeBytes?: number;
+}
 
 function requireAuth(request: CallableRequest): string {
   const uid = request.auth?.uid;
@@ -106,6 +136,22 @@ async function resolveAuthorProfile(
   };
 }
 
+function parseMediaSlotInput(raw: unknown): MediaSlotInput | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.fileName !== 'string' || typeof obj.downloadUrl !== 'string') return null;
+  const fileName = obj.fileName.trim();
+  const downloadUrl = obj.downloadUrl.trim();
+  if (!fileName || !downloadUrl || downloadUrl.length > 1000) return null;
+  return { fileName, downloadUrl };
+}
+
+function isExpectedStorageDownloadUrl(songId: string, fileName: string, url: string): boolean {
+  const encodedPath = encodeURIComponent(`songs/${songId}/${fileName}`);
+  const expectedPrefix = `https://firebasestorage.googleapis.com/v0/b/${STORAGE_BUCKET}/o/${encodedPath}`;
+  return url.startsWith(expectedPrefix);
+}
+
 /**
  * Publish a new community song + chart atomically with:
  * - Auth verification (server-derived authorUid/name/photo)
@@ -113,11 +159,13 @@ async function resolveAuthorProfile(
  * - Per-account total catalog quota (50 active songs)
  * - Duplicate rapid-submit fingerprint lock (10 min)
  * - Full validation of metadata, raster cover magic bytes, YouTube URL, and all <= 18,000 drum events
+ * - Optional 10-minute `mediaUploadUntil` ticket authorizing direct upload of MP3/OGG/WAV/MIDI to Firebase Storage
  */
 export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
   const uid = requireAuth(request);
   const ipHash = getHashedClientIp(request.rawRequest);
   const payload = (request.data ?? {}) as Record<string, unknown>;
+  const expectMediaUpload = Boolean(payload.expectMediaUpload);
 
   // 1) Enforce multi-tier rate limits BEFORE heavy validation or queries
   await enforceRateLimits(db, [
@@ -198,6 +246,9 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
   const songRef = db.collection('songs').doc();
   const chartRef = songRef.collection('chart').doc('main');
   const now = FieldValue.serverTimestamp();
+  const mediaUploadUntil = expectMediaUpload
+    ? Timestamp.fromMillis(Date.now() + MEDIA_UPLOAD_WINDOW_MS)
+    : null;
 
   const batch = db.batch();
   batch.set(songRef, {
@@ -219,6 +270,8 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     authorPhoto,
     pieceStats: chart.pieceStats,
     downloads: 0,
+    media: {},
+    mediaUploadUntil,
     createdAt: now,
     updatedAt: now,
   });
@@ -239,12 +292,123 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     noteCount: chart.noteCount,
     songsPublished: currentCount + 1,
     maxSongs: MAX_SONGS_PER_USER,
+    storageBucket: STORAGE_BUCKET,
   };
 });
 
 /**
+ * Verifies uploaded MP3/OGG/WAV/MIDI files in Firebase Storage server-side,
+ * attaches verified URLs + byte sizes onto `songs/{songId}.media`,
+ * sets immutable Cache-Control headers, and immediately seals `mediaUploadUntil`.
+ */
+export const finalizeSongMedia = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const songId = validateSongId(payload.songId);
+
+  await enforceRateLimits(db, [
+    {
+      bucketId: `med_u_1h_${uid}`,
+      maxRequests: FINALIZE_MEDIA_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      actionLabel: 'anexar mídia às músicas',
+    },
+  ]);
+
+  const songRef = db.collection('songs').doc(songId);
+  const snap = await songRef.get();
+  if (!snap.exists) {
+    throw new HttpsError('not-found', 'Música não encontrada.');
+  }
+  const existing = snap.data() as Record<string, unknown>;
+  if (existing.authorUid !== uid) {
+    throw new HttpsError('permission-denied', 'Você só pode anexar mídia às suas próprias músicas.');
+  }
+
+  const bucket = adminStorage.bucket(STORAGE_BUCKET);
+  const verifiedMedia: VerifiedSongMedia = {};
+
+  const verifySlot = async (
+    slot: MediaSlotInput | null,
+    allowedNames: Set<string>,
+    maxBytes: number,
+    slotLabel: string,
+  ): Promise<{ fileName: string; url: string; sizeBytes: number } | null> => {
+    if (!slot) return null;
+    if (!allowedNames.has(slot.fileName)) {
+      throw new HttpsError('invalid-argument', `Nome de arquivo não permitido para ${slotLabel}.`);
+    }
+    if (!isExpectedStorageDownloadUrl(songId, slot.fileName, slot.downloadUrl)) {
+      throw new HttpsError('invalid-argument', `URL de Storage inválida para ${slotLabel}.`);
+    }
+    const fileRef = bucket.file(`songs/${songId}/${slot.fileName}`);
+    const [exists] = await fileRef.exists();
+    if (!exists) {
+      throw new HttpsError('not-found', `Arquivo de ${slotLabel} não encontrado no Storage.`);
+    }
+    const [fileMeta] = await fileRef.getMetadata();
+    const sizeBytes = Number(fileMeta.size || 0);
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > maxBytes) {
+      await fileRef.delete({ ignoreNotFound: true }).catch(() => {});
+      throw new HttpsError(
+        'invalid-argument',
+        `Arquivo de ${slotLabel} excede o limite permitido (${Math.round(maxBytes / (1024 * 1024))} MB).`,
+      );
+    }
+    await fileRef
+      .setMetadata({ cacheControl: 'public, max-age=31536000, immutable' })
+      .catch(() => {});
+    return { fileName: slot.fileName, url: slot.downloadUrl, sizeBytes };
+  };
+
+  const songSlot = await verifySlot(
+    parseMediaSlotInput(payload.songFile),
+    ALLOWED_SONG_AUDIO_FILES,
+    MAX_AUDIO_BYTES,
+    'áudio da música',
+  );
+  if (songSlot) {
+    verifiedMedia.songUrl = songSlot.url;
+    verifiedMedia.songFileName = songSlot.fileName;
+    verifiedMedia.songSizeBytes = songSlot.sizeBytes;
+  }
+
+  const drumsSlot = await verifySlot(
+    parseMediaSlotInput(payload.drumsFile),
+    ALLOWED_DRUMS_AUDIO_FILES,
+    MAX_AUDIO_BYTES,
+    'stem de bateria',
+  );
+  if (drumsSlot) {
+    verifiedMedia.drumsUrl = drumsSlot.url;
+    verifiedMedia.drumsFileName = drumsSlot.fileName;
+    verifiedMedia.drumsSizeBytes = drumsSlot.sizeBytes;
+  }
+
+  const midiSlot = await verifySlot(
+    parseMediaSlotInput(payload.midiFile),
+    ALLOWED_MIDI_FILES,
+    MAX_MIDI_BYTES,
+    'arquivo MIDI',
+  );
+  if (midiSlot) {
+    verifiedMedia.midiUrl = midiSlot.url;
+    verifiedMedia.midiFileName = midiSlot.fileName;
+    verifiedMedia.midiSizeBytes = midiSlot.sizeBytes;
+  }
+
+  await songRef.update({
+    media: verifiedMedia,
+    mediaUploadUntil: null, // Seal upload ticket immediately once finalized!
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  return { ok: true, media: verifiedMedia };
+});
+
+/**
  * Update an existing community song (owner only, rate-limited).
- * Preserves immutable `authorUid`, `downloads`, and `createdAt`.
+ * Preserves immutable `authorUid`, `downloads`, `media`, and `createdAt`.
  */
 export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
   const uid = requireAuth(request);
@@ -338,7 +502,8 @@ export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
 });
 
 /**
- * Delete a community song and its chart subdocument atomically (owner only, rate-limited).
+ * Delete a community song, its chart subdocument, AND all associated Firebase Storage media
+ * atomically (owner only, rate-limited). Prevents orphaned audio/MIDI storage billing.
  */
 export const deleteSong = onCall(CALLABLE_OPTS, async (request) => {
   const uid = requireAuth(request);
@@ -368,6 +533,12 @@ export const deleteSong = onCall(CALLABLE_OPTS, async (request) => {
   batch.delete(songRef.collection('chart').doc('main'));
   batch.delete(songRef);
   await batch.commit();
+
+  // Remove any attached MP3/OGG/WAV/MIDI files in Cloud Storage
+  await adminStorage
+    .bucket(STORAGE_BUCKET)
+    .deleteFiles({ prefix: `songs/${songId}/`, force: true })
+    .catch(() => {});
 
   return { ok: true, songId };
 });

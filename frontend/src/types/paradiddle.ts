@@ -66,6 +66,10 @@ export interface StemUrls {
   song?: string | null;
   drums?: string | null;
   preview?: string | null;
+  midi?: string | null;
+  songFileName?: string;
+  drumsFileName?: string;
+  midiFileName?: string;
 }
 
 export interface WaveformData {

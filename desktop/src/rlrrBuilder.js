@@ -65,11 +65,13 @@ function reduceDifficulty(events, difficulty) {
   return out;
 }
 
-function buildRlrrJson(meta, chart, difficulty) {
+function buildRlrrJson(meta, chart, difficulty, audioFiles = {}) {
   const filtered = reduceDifficulty(chart.events || [], difficulty);
   const lastTime = filtered.length ? filtered[filtered.length - 1].t : 0;
   const length = Number(Math.max(meta.duration || 0, lastTime + 1).toFixed(4));
   const compMap = { Easy: 1, Medium: 2, Hard: 4, Expert: 5 };
+  const songTracks = audioFiles && audioFiles.songTrack ? [audioFiles.songTrack] : [];
+  const drumTracks = audioFiles && audioFiles.drumTrack ? [audioFiles.drumTrack] : [];
 
   return JSON.stringify(
     {
@@ -85,8 +87,8 @@ function buildRlrrJson(meta, chart, difficulty) {
         complexity: compMap[difficulty] || meta.complexity || 3
       },
       audioFileData: {
-        songTracks: [],
-        drumTracks: [],
+        songTracks,
+        drumTracks,
         songPreview: "",
         calibrationOffset: Math.round(chart.calibrationOffsetMs || 0)
       },

@@ -25,6 +25,7 @@ import {
   parseMidiClient,
   parseRlrrClient,
 } from '../utils/browserEngine';
+import { setProjectMedia } from '../utils/localMediaStore';
 
 interface ImportModalProps {
   isOpen: boolean;
@@ -126,6 +127,14 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             device: 'web-audio',
           });
         });
+        setProjectMedia(project.project_id, {
+          songBlob: selectedFile,
+          songFileName: selectedFile.name,
+        });
+        project.stems = {
+          ...project.stems,
+          songFileName: selectedFile.name,
+        };
         setBusy(false);
         onProjectLoaded(project);
         onClose();
@@ -197,6 +206,15 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       try {
         const buf = await selectedFile.arrayBuffer();
         const project = parseMidiClient(buf, selectedFile.name.replace(/\.[^.]+$/, ''));
+        setProjectMedia(project.project_id, {
+          midiBlob: selectedFile,
+          midiFileName: selectedFile.name,
+        });
+        project.stems = {
+          ...project.stems,
+          midi: URL.createObjectURL(selectedFile),
+          midiFileName: selectedFile.name,
+        };
         setBusy(false);
         onProjectLoaded(project);
         onClose();
@@ -212,6 +230,15 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       const res = await fetch('/api/upload/midi', { method: 'POST', body: form });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
+      setProjectMedia(data.project.project_id, {
+        midiBlob: selectedFile,
+        midiFileName: selectedFile.name,
+      });
+      data.project.stems = {
+        ...(data.project.stems || {}),
+        midi: URL.createObjectURL(selectedFile),
+        midiFileName: selectedFile.name,
+      };
       setBusy(false);
       onProjectLoaded(data.project, data.tracks);
       onClose();

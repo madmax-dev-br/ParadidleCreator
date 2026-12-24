@@ -14,6 +14,7 @@ import {
   buildRlrrJsonClient,
   buildZipBytesClient,
 } from '../utils/browserEngine';
+import { getProjectMedia } from '../utils/localMediaStore';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -67,12 +68,51 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           saveBlob(new Blob([mid.buffer as ArrayBuffer], { type: 'audio/midi' }), fallbackName);
         } else {
           const folder = safeTitle;
+          const extraFiles: Array<{ name: string; data: Uint8Array }> = [];
+          let bundledSong: string | undefined;
+          let bundledDrums: string | undefined;
+
+          if (includeAudio && hasStems) {
+            const localM = getProjectMedia(project.project_id);
+            if (localM?.songBlob) {
+              bundledSong = localM.songFileName || project.stems?.songFileName || 'song.mp3';
+              extraFiles.push({
+                name: `${folder}/${bundledSong}`,
+                data: new Uint8Array(await localM.songBlob.arrayBuffer()),
+              });
+            } else if (project.stems?.song) {
+              const r = await fetch(project.stems.song);
+              if (r.ok) {
+                bundledSong = project.stems.songFileName || (project.stems.song.includes('.ogg') ? 'song.ogg' : 'song.mp3');
+                extraFiles.push({ name: `${folder}/${bundledSong}`, data: new Uint8Array(await r.arrayBuffer()) });
+              }
+            }
+            if (localM?.drumsBlob) {
+              bundledDrums = localM.drumsFileName || 'drums.ogg';
+              extraFiles.push({
+                name: `${folder}/${bundledDrums}`,
+                data: new Uint8Array(await localM.drumsBlob.arrayBuffer()),
+              });
+            } else if (project.stems?.drums) {
+              const r = await fetch(project.stems.drums);
+              if (r.ok) {
+                bundledDrums = project.stems.drumsFileName || 'drums.ogg';
+                extraFiles.push({ name: `${folder}/${bundledDrums}`, data: new Uint8Array(await r.arrayBuffer()) });
+              }
+            }
+          }
+
+          const audioOpts =
+            bundledSong || bundledDrums
+              ? { songTrack: bundledSong, drumTrack: bundledDrums }
+              : false;
+
           const diffs: DifficultyName[] = includeAllDiffs
             ? ['Easy', 'Medium', 'Hard', 'Expert']
             : [activeDifficulty];
           const entries: Array<{ name: string; data: Uint8Array }> = diffs.map((d) => ({
             name: `${folder}/${folder}_${d}.rlrr`,
-            data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, false)),
+            data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, audioOpts)),
           }));
           if (includeMidi) {
             entries.push({
@@ -80,6 +120,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               data: buildMidiBytesClient(project.metadata, project.events, project.bpm_events, activeDifficulty),
             });
           }
+          entries.push(...extraFiles);
           const zipBytes = buildZipBytesClient(entries);
           saveBlob(new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' }), fallbackName);
         }

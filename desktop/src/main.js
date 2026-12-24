@@ -359,8 +359,38 @@ async function installCommunitySong(songId, targetMode = "quest", pcvrDir = "") 
   await fsp.mkdir(songDir, { recursive: true });
 
   try {
+    const audioFiles = {};
+    const media = meta.media && typeof meta.media === "object" ? meta.media : {};
+
+    // Download stored audio stems & original MIDI from Firebase Storage if attached
+    if (media.songUrl) {
+      const songName = sanitizeFolderName(media.songFileName || "song.mp3", "song.mp3");
+      mainWindow?.webContents.send("status:log", { message: `Baixando áudio (${songName}) do Firebase Storage...` });
+      const res = await fetch(media.songUrl);
+      if (res.ok) {
+        await fsp.writeFile(path.join(songDir, songName), Buffer.from(await res.arrayBuffer()));
+        audioFiles.songTrack = songName;
+      }
+    }
+    if (media.drumsUrl) {
+      const drumsName = sanitizeFolderName(media.drumsFileName || "drums.ogg", "drums.ogg");
+      mainWindow?.webContents.send("status:log", { message: `Baixando stem de bateria (${drumsName})...` });
+      const res = await fetch(media.drumsUrl);
+      if (res.ok) {
+        await fsp.writeFile(path.join(songDir, drumsName), Buffer.from(await res.arrayBuffer()));
+        audioFiles.drumTrack = drumsName;
+      }
+    }
+    if (media.midiUrl) {
+      const midiName = sanitizeFolderName(media.midiFileName || "original.mid", "original.mid");
+      const res = await fetch(media.midiUrl);
+      if (res.ok) {
+        await fsp.writeFile(path.join(songDir, midiName), Buffer.from(await res.arrayBuffer()));
+      }
+    }
+
     for (const diff of ["Easy", "Medium", "Hard", "Expert"]) {
-      const rlrr = buildRlrrJson(meta, chart, diff);
+      const rlrr = buildRlrrJson(meta, chart, diff, audioFiles);
       await fsp.writeFile(path.join(songDir, `${folderName}_${diff}.rlrr`), rlrr, "utf8");
     }
     if (meta.coverDataUrl && String(meta.coverDataUrl).includes(",")) {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Disc3,
   Download,
+  FileAudio,
   Headphones,
   Loader2,
   Play,
@@ -106,22 +107,84 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const handleDownloadCommunityZip = async (song: CommunitySongMeta) => {
     setBusyCardId(song.id);
     try {
-      const { project } = await loadCommunitySongFull(song.id);
+      const { project, meta } = await loadCommunitySongFull(song.id);
       const safeTitle = (song.title || 'Paradiddle_Song').replace(/[^\w\-]+/g, '_');
       const enc = new TextEncoder();
+
+      // Fetch stored audio/MIDI from Firebase Storage so the Paradiddle ZIP includes the real song!
+      const extraFiles: Array<{ name: string; data: Uint8Array }> = [];
+      let bundledSongFile: string | undefined;
+      let bundledDrumsFile: string | undefined;
+
+      if (meta.media.songUrl) {
+        try {
+          const resp = await fetch(meta.media.songUrl);
+          if (resp.ok) {
+            bundledSongFile = meta.media.songFileName || 'song.mp3';
+            extraFiles.push({
+              name: `${safeTitle}/${bundledSongFile}`,
+              data: new Uint8Array(await resp.arrayBuffer()),
+            });
+          }
+        } catch {
+          // fall back to chart-only if storage fetch fails
+        }
+      }
+      if (meta.media.drumsUrl) {
+        try {
+          const resp = await fetch(meta.media.drumsUrl);
+          if (resp.ok) {
+            bundledDrumsFile = meta.media.drumsFileName || 'drums.ogg';
+            extraFiles.push({
+              name: `${safeTitle}/${bundledDrumsFile}`,
+              data: new Uint8Array(await resp.arrayBuffer()),
+            });
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+
+      const audioOpts =
+        bundledSongFile || bundledDrumsFile
+          ? { songTrack: bundledSongFile, drumTrack: bundledDrumsFile }
+          : false;
+
       const diffs: DifficultyName[] = ['Easy', 'Medium', 'Hard', 'Expert'];
       const entries: Array<{ name: string; data: Uint8Array }> = diffs.map((d) => ({
         name: `${safeTitle}/${safeTitle}_${d}.rlrr`,
-        data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, false)),
+        data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, audioOpts)),
       }));
-      entries.push({
-        name: `${safeTitle}/${safeTitle}_drums.mid`,
-        data: buildMidiBytesClient(project.metadata, project.events, project.bpm_events, 'Expert'),
-      });
+
+      // Prefer original uploaded MIDI if stored; also always provide generated drums MIDI
+      let bundledOrigMidi = false;
+      if (meta.media.midiUrl) {
+        try {
+          const resp = await fetch(meta.media.midiUrl);
+          if (resp.ok) {
+            extraFiles.push({
+              name: `${safeTitle}/${safeTitle}_original.mid`,
+              data: new Uint8Array(await resp.arrayBuffer()),
+            });
+            bundledOrigMidi = true;
+          }
+        } catch {
+          // non-fatal
+        }
+      }
+      if (!bundledOrigMidi) {
+        entries.push({
+          name: `${safeTitle}/${safeTitle}_drums.mid`,
+          data: buildMidiBytesClient(project.metadata, project.events, project.bpm_events, 'Expert'),
+        });
+      }
+
       const coverBytes = dataUrlToBytes(song.coverDataUrl);
       if (coverBytes) {
         entries.push({ name: `${safeTitle}/cover.png`, data: coverBytes });
       }
+      entries.push(...extraFiles);
+
       const zipBytes = buildZipBytesClient(entries);
       const blob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
       const url = URL.createObjectURL(blob);
@@ -334,9 +397,23 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       </p>
                       <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-1">
                         <span className="truncate">por {song.authorName}</span>
-                        <span className="font-mono shrink-0 flex items-center gap-2">
+                        <span className="font-mono shrink-0 flex items-center gap-1.5">
+                          {song.media?.songUrl && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
+                              title={song.media.drumsUrl ? 'Áudio + Stems no Storage' : 'Áudio MP3/OGG incluso'}
+                            >
+                              <FileAudio className="w-2.5 h-2.5" />
+                              {song.media.drumsUrl ? 'Stems' : 'Áudio'}
+                            </span>
+                          )}
+                          {song.media?.midiUrl && (
+                            <span className="px-1 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25">
+                              MIDI
+                            </span>
+                          )}
                           {song.youtubeUrl && <Youtube className="w-3 h-3 text-[#ff4d2e]" />}
-                          {song.noteCount} notas · {song.downloads} dl
+                          <span>{song.noteCount} notas · {song.downloads} dl</span>
                         </span>
                       </div>
                     </div>

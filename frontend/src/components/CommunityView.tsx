@@ -5,10 +5,8 @@ import {
   Headphones,
   Loader2,
   Play,
-  Plus,
   RefreshCw,
   Search,
-  Sliders,
   Trash2,
   Usb,
   Youtube,
@@ -35,8 +33,6 @@ import { DifficultyName, ProjectData } from '../types/paradiddle';
 interface CommunityViewProps {
   user: User | null;
   onOpenInStudio: (project: ProjectData, communityId?: string) => void;
-  onNavigate: (route: 'community' | 'studio' | 'desktop') => void;
-  onRequestPublish: () => void;
   refreshToken: number;
 }
 
@@ -45,8 +41,6 @@ type SortMode = 'recent' | 'downloads' | 'bpm';
 export const CommunityView: React.FC<CommunityViewProps> = ({
   user,
   onOpenInStudio,
-  onNavigate,
-  onRequestPublish,
   refreshToken,
 }) => {
   const [songs, setSongs] = useState<CommunitySongMeta[]>([]);
@@ -172,9 +166,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   return (
     <div className="flex-1 overflow-y-auto bg-[#09090b]">
       <div className="max-w-7xl mx-auto px-5 py-7 space-y-7">
-        {/* Clean Editorial Header */}
-        <section className="flex flex-col lg:flex-row lg:items-end justify-between gap-5 pb-6 border-b border-white/[0.08]">
-          <div className="space-y-2 max-w-2xl">
+        {/* Clean Editorial Header (no duplicate nav CTAs — global navbar already has Studio 3D, Publicar & App Quest 3) */}
+        <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-white/[0.08]">
+          <div className="space-y-1.5 max-w-2xl">
             <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-zinc-500">
               <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d2e]" />
               Comunidade Paradiddle Studio · Aberto para tocar & baixar sem conta
@@ -183,33 +177,23 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               Partituras de bateria para Paradiddle VR
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              Teste qualquer música ao vivo no emulador 3D integrado, edite as notas no sequenciador, baixe o pacote{' '}
+              Teste qualquer música ao vivo no emulador 3D, edite as notas no sequenciador, baixe o pacote{' '}
               <code className="text-zinc-300">.rlrr</code> ou envie direto por USB para o seu Meta Quest 3.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              onClick={() => onNavigate('studio')}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition"
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              Abrir Studio 3D
-            </button>
-            <button
-              onClick={onRequestPublish}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Publicar Música
-            </button>
-            <button
-              onClick={() => onNavigate('desktop')}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-xs font-medium transition"
-            >
-              <Usb className="w-3.5 h-3.5" />
-              App Quest 3 (Win/Mac)
-            </button>
+          <div className="flex items-center gap-4 text-[11px] font-mono text-zinc-500 shrink-0">
+            <div>
+              <span className="text-zinc-200 font-semibold">{songs.length}</span>{' '}
+              {songs.length === 1 ? 'música' : 'músicas'}
+            </div>
+            <span className="text-zinc-700">·</span>
+            <div>
+              <span className="text-zinc-200 font-semibold">
+                {songs.reduce((acc, s) => acc + (s.downloads || 0), 0)}
+              </span>{' '}
+              downloads
+            </div>
           </div>
         </section>
 
@@ -400,7 +384,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             })}
           </section>
         ) : (
-          <section className="rounded-xl bg-[#111114] border border-white/[0.08] p-8 text-center space-y-3">
+          <section className="rounded-xl bg-[#111114] border border-white/[0.08] p-8 text-center space-y-2.5">
             <Headphones className="w-7 h-7 text-zinc-500 mx-auto" />
             <h3 className="text-sm font-semibold text-zinc-200">
               {songs.length === 0
@@ -408,22 +392,24 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                 : 'Nenhuma música encontrada com esse filtro.'}
             </h3>
             <p className="text-xs text-zinc-500 max-w-md mx-auto">
-              Crie uma partitura a partir de um MP3 ou MIDI no Studio 3D e clique em <b>Publicar</b> — ela aparece aqui na hora para todos tocarem.
+              {songs.length === 0
+                ? 'Crie ou importe um MP3/MIDI no Studio 3D e publique pela barra superior — a partitura aparece aqui na hora.'
+                : 'Tente limpar a busca ou escolher outro gênero musical.'}
             </p>
-            <div className="flex justify-center gap-2 pt-2">
-              <button
-                onClick={() => onNavigate('studio')}
-                className="px-4 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold"
-              >
-                Abrir Studio 3D
-              </button>
-              <button
-                onClick={onRequestPublish}
-                className="px-4 py-2 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold"
-              >
-                Publicar Música
-              </button>
-            </div>
+            {songs.length > 0 && (
+              <div className="pt-1">
+                <button
+                  onClick={() => {
+                    setSearch('');
+                    setGenre('Todos');
+                    setOnlyMine(false);
+                  }}
+                  className="px-3.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.09] text-zinc-200 text-xs font-medium transition"
+                >
+                  Limpar filtros
+                </button>
+              </div>
+            )}
           </section>
         )}
 

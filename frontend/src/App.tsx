@@ -806,10 +806,10 @@ export default function App() {
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={handleRequestPublish}
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-[11px] font-semibold transition"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-[11px] font-semibold transition"
           >
             <Globe className="w-3.5 h-3.5" />
-            <span>Publicar</span>
+            <span className="hidden sm:inline">Publicar</span>
           </button>
 
           {user ? (
@@ -857,8 +857,6 @@ export default function App() {
         <CommunityView
           user={user}
           onOpenInStudio={(proj, cid) => handleProjectLoaded(proj, undefined, cid)}
-          onNavigate={(r) => navigate(r)}
-          onRequestPublish={handleRequestPublish}
           refreshToken={communityRefreshToken}
         />
       )}

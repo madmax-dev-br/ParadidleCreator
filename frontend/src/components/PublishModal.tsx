@@ -31,6 +31,7 @@ import {
   MAX_STORAGE_AUDIO_BYTES,
   MAX_STORAGE_MIDI_BYTES,
 } from '../utils/localMediaStore';
+import { apiUrl } from '../utils/apiBase';
 
 interface PublishModalProps {
   isOpen: boolean;
@@ -200,7 +201,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         out.songFileName = localMedia.songFileName || project.stems?.songFileName || 'song.mp3';
       } else if (project.stems?.song) {
         setUploadProgress({ pct: 5, label: 'Preparando áudio da música...' });
-        const resp = await fetch(project.stems.song);
+        const resp = await fetch(apiUrl(project.stems.song));
         if (resp.ok) {
           const blob = await resp.blob();
           out.songBlob = blob;
@@ -216,7 +217,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         out.drumsFileName = localMedia.drumsFileName || 'drums.ogg';
       } else if (project.stems?.drums) {
         setUploadProgress({ pct: 8, label: 'Preparando stem de bateria...' });
-        const resp = await fetch(project.stems.drums);
+        const resp = await fetch(apiUrl(project.stems.drums));
         if (resp.ok) {
           out.drumsBlob = await resp.blob();
           out.drumsFileName = project.stems.drumsFileName || 'drums.ogg';

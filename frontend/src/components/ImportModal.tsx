@@ -21,10 +21,11 @@ import {
 import { DEFAULT_TRANSCRIPTION_OPTIONS } from '../utils/drumKitConfig';
 import { DEMO_PROJECTS } from '../utils/demoCharts';
 import {
-  analyzeAudioClient,
   parseMidiClient,
   parseRlrrClient,
 } from '../utils/browserEngine';
+import { transcribeAudioNeuralBrowser } from '../utils/adtofBrowserAI';
+import { apiUrl } from '../utils/apiBase';
 import { setProjectMedia } from '../utils/localMediaStore';
 
 interface ImportModalProps {
@@ -49,6 +50,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const [title, setTitle] = useState('');
   const [artist, setArtist] = useState('');
   const [model, setModel] = useState<'htdemucs' | 'htdemucs_ft'>('htdemucs');
+  const [preferBrowserNeural, setPreferBrowserNeural] = useState(false);
   const [quantize, setQuantize] = useState<0 | 8 | 16>(0);
   const [splitToms, setSplitToms] = useState(true);
   const [splitCymbals, setSplitCymbals] = useState(true);
@@ -61,8 +63,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   const pollRef = useRef<number | null>(null);
 
   const refreshLibrary = async () => {
+    if (!backendOnline) {
+      setSavedProjects([]);
+      return;
+    }
     try {
-      const res = await fetch('/api/projects');
+      const res = await fetch(apiUrl('/api/projects'));
       if (res.ok) {
         const data = await res.json();
         setSavedProjects(data.projects || []);
@@ -114,17 +120,17 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       detect_open_hihat: detectOpenHH,
     };
 
-    // Static GitHub Pages / offline browser fallback (Web Audio multi-band onset detector)
-    if (!backendOnline) {
+    // Real in-browser ADTOF Frame_RNN Neural Network (ONNX WebAssembly — works 100% on GitHub Pages!)
+    if (!backendOnline || preferBrowserNeural) {
       try {
-        const project = await analyzeAudioClient(selectedFile, title, artist, options, (pct, msg) => {
+        const project = await transcribeAudioNeuralBrowser(selectedFile, title, artist, options, (pct, msg) => {
           setJob({
-            job_id: 'browser',
+            job_id: 'browser-onnx',
             status: pct >= 100 ? 'completed' : 'running',
             progress: pct,
-            stage: 'browser-dsp',
+            stage: 'adtof-onnx',
             message: msg,
-            device: 'web-audio',
+            device: 'onnx-wasm',
           });
         });
         setProjectMedia(project.project_id, {
@@ -140,7 +146,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
         onClose();
       } catch (err) {
         setBusy(false);
-        setError(err instanceof Error ? err.message : 'Erro ao decodificar áudio no navegador.');
+        setError(err instanceof Error ? err.message : 'Erro ao rodar IA neural ADTOF no navegador.');
       }
       return;
     }
@@ -152,7 +158,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     form.append('options_json', JSON.stringify(options));
 
     try {
-      const res = await fetch('/api/upload/audio', { method: 'POST', body: form });
+      const res = await fetch(apiUrl('/api/upload/audio'), { method: 'POST', body: form });
       if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
       const initialJob: JobStatus = await res.json();
       setJob(initialJob);
@@ -161,7 +167,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
       if (pollRef.current) window.clearInterval(pollRef.current);
       pollRef.current = window.setInterval(async () => {
         try {
-          const jr = await fetch(`/api/jobs/${initialJob.job_id}`);
+          const jr = await fetch(apiUrl(`/api/jobs/${initialJob.job_id}`));
           if (!jr.ok) {
             missCount++;
             if (missCount > 5) {
@@ -176,9 +182,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({
           setJob(st);
           if (st.status === 'completed' && st.project_id) {
             if (pollRef.current) window.clearInterval(pollRef.current);
-            const pr = await fetch(`/api/projects/${st.project_id}`);
+            const pr = await fetch(apiUrl(`/api/projects/${st.project_id}`));
             if (pr.ok) {
               const project: ProjectData = await pr.json();
+              if (project.stems) {
+                project.stems = {
+                  ...project.stems,
+                  song: project.stems.song ? apiUrl(project.stems.song) : null,
+                  drums: project.stems.drums ? apiUrl(project.stems.drums) : null,
+                  preview: project.stems.preview ? apiUrl(project.stems.preview) : null,
+                  original: project.stems.original ? apiUrl(project.stems.original) : null,
+                  songFileName: project.stems.song ? 'song.ogg' : undefined,
+                  drumsFileName: project.stems.drums ? 'drums.ogg' : undefined,
+                };
+              }
               setBusy(false);
               onProjectLoaded(project);
               onClose();
@@ -227,7 +244,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     const form = new FormData();
     form.append('file', selectedFile);
     try {
-      const res = await fetch('/api/upload/midi', { method: 'POST', body: form });
+      const res = await fetch(apiUrl('/api/upload/midi'), { method: 'POST', body: form });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       setProjectMedia(data.project.project_id, {
@@ -268,7 +285,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     const form = new FormData();
     form.append('file', selectedFile);
     try {
-      const res = await fetch('/api/upload/rlrr', { method: 'POST', body: form });
+      const res = await fetch(apiUrl('/api/upload/rlrr'), { method: 'POST', body: form });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
       setBusy(false);
@@ -284,9 +301,20 @@ export const ImportModal: React.FC<ImportModalProps> = ({
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/projects/${projectId}`);
+      const res = await fetch(apiUrl(`/api/projects/${projectId}`));
       if (!res.ok) throw new Error('Projeto não encontrado');
       const project: ProjectData = await res.json();
+      if (project.stems) {
+        project.stems = {
+          ...project.stems,
+          song: project.stems.song ? apiUrl(project.stems.song) : null,
+          drums: project.stems.drums ? apiUrl(project.stems.drums) : null,
+          preview: project.stems.preview ? apiUrl(project.stems.preview) : null,
+          original: project.stems.original ? apiUrl(project.stems.original) : null,
+          songFileName: project.stems.song ? 'song.ogg' : undefined,
+          drumsFileName: project.stems.drums ? 'drums.ogg' : undefined,
+        };
+      }
       setBusy(false);
       onProjectLoaded(project);
       onClose();
@@ -297,7 +325,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
   };
 
   const handleDeleteSaved = async (projectId: string) => {
-    await fetch(`/api/projects/${projectId}`, { method: 'DELETE' });
+    await fetch(apiUrl(`/api/projects/${projectId}`), { method: 'DELETE' });
     void refreshLibrary();
   };
 
@@ -311,10 +339,13 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             <p className="text-[11px] text-zinc-500 mt-0.5">
               {backendOnline ? (
                 <>
-                  Demucs + ADTOF local · <span className="font-mono uppercase text-zinc-400">{backendDevice}</span>
+                  IA Completa: Demucs + ADTOF local ·{' '}
+                  <span className="font-mono uppercase text-emerald-400">{backendDevice}</span>
                 </>
               ) : (
-                <>Modo Navegador (Web Audio DSP) · Rode ./start.sh local para Demucs + ADTOF</>
+                <>
+                  IA Neural no Navegador: <span className="text-emerald-400 font-medium">ADTOF Frame_RNN (ONNX)</span> · Rode ./start.sh local para separar stems Demucs
+                </>
               )}
             </p>
           </div>
@@ -428,34 +459,61 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
                   <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
-                    Modelo Demucs
+                    {backendOnline ? 'Motor de IA' : 'Rede Neural Ativa'}
                   </label>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setModel('htdemucs')}
-                      className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
-                        model === 'htdemucs'
-                          ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
-                          : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
-                      }`}
-                    >
-                      HTDemucs
-                      <div className="text-[9px] opacity-70 font-normal">Rápido</div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setModel('htdemucs_ft')}
-                      className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
-                        model === 'htdemucs_ft'
-                          ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
-                          : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
-                      }`}
-                    >
-                      HTDemucs FT
-                      <div className="text-[9px] opacity-70 font-normal">Drums Ultra</div>
-                    </button>
-                  </div>
+                  {backendOnline ? (
+                    <div className="grid grid-cols-3 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreferBrowserNeural(false);
+                          setModel('htdemucs');
+                        }}
+                        className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
+                          !preferBrowserNeural && model === 'htdemucs'
+                            ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                            : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
+                        }`}
+                      >
+                        Demucs
+                        <div className="text-[9px] opacity-70 font-normal">Stems</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreferBrowserNeural(false);
+                          setModel('htdemucs_ft');
+                        }}
+                        className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
+                          !preferBrowserNeural && model === 'htdemucs_ft'
+                            ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                            : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
+                        }`}
+                      >
+                        Demucs FT
+                        <div className="text-[9px] opacity-70 font-normal">Ultra</div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPreferBrowserNeural(true)}
+                        className={`px-2 py-1.5 rounded-md text-left border text-[11px] transition ${
+                          preferBrowserNeural
+                            ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                            : 'bg-[#18181c] border-white/[0.06] text-zinc-400'
+                        }`}
+                      >
+                        ADTOF
+                        <div className="text-[9px] opacity-70 font-normal">Direto</div>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="px-2.5 py-1.5 rounded-md bg-[#09090b] border border-emerald-500/25 text-[11px]">
+                      <div className="font-semibold text-zinc-100">ADTOF Frame_RNN (ONNX)</div>
+                      <div className="text-[10px] text-zinc-500">
+                        Rede neural real (ignora guitarra/voz)
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>

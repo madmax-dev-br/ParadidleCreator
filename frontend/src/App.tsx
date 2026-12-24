@@ -30,6 +30,15 @@ import {
 import { DEMO_PROJECTS } from './utils/demoCharts';
 import { KEY_TO_DRUM, MIDI_NOTE_TO_DRUM } from './utils/drumKitConfig';
 import { filterDifficultyShared } from './utils/browserEngine';
+import {
+  hasBrowserActivations,
+  retranscribeBrowserProject,
+} from './utils/adtofBrowserAI';
+import {
+  apiUrl,
+  discoverAiBackend,
+  resolveStemUrl,
+} from './utils/apiBase';
 import { drumSynth } from './audio/DrumSynthEngine';
 import { stemPlayer } from './audio/StemPlayer';
 import { auth, onAuthStateChanged, signOut, User } from './firebase/config';
@@ -245,17 +254,12 @@ export default function App() {
     };
   }, [route, activeCommunitySongId]);
 
-  // Health check + preload Black Pearl real studio acoustic kit
+  // Auto-discover AI backend (same-origin OR local 127.0.0.1:8765 Demucs bridge) + preload acoustic kit
   useEffect(() => {
-    fetch('/api/health')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (d?.status === 'ok') {
-          setBackendOnline(true);
-          setBackendDevice(d.device || 'cpu');
-        }
-      })
-      .catch(() => setBackendOnline(false));
+    void discoverAiBackend().then(({ online, device }) => {
+      setBackendOnline(online);
+      setBackendDevice(device);
+    });
 
     const unsubKit = drumSynth.subscribeLoaded(() => setKitLoaded(drumSynth.isKitLoaded()));
     void drumSynth.preloadKit('pearl').then(() => setKitLoaded(drumSynth.isKitLoaded()));
@@ -267,7 +271,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void stemPlayer.loadStems(project.stems?.song, project.stems?.drums);
+    void stemPlayer.loadStems(resolveStemUrl(project.stems?.song), resolveStemUrl(project.stems?.drums));
     return () => {
       stemPlayer.pause();
     };
@@ -597,10 +601,17 @@ export default function App() {
 
   const persistProjectIfRemote = useCallback(
     (updated: ProjectData) => {
-      if (!backendOnline || updated.source_type === 'demo' || updated.project_id.startsWith('community_') || updated.project_id.startsWith('local_') || updated.project_id.startsWith('browser_')) {
+      if (
+        !backendOnline ||
+        updated.source_type === 'demo' ||
+        updated.project_id.startsWith('community_') ||
+        updated.project_id.startsWith('local_') ||
+        updated.project_id.startsWith('browser_') ||
+        updated.project_id.startsWith('neural_web_')
+      ) {
         return;
       }
-      void fetch(`/api/projects/${updated.project_id}`, {
+      void fetch(apiUrl(`/api/projects/${updated.project_id}`), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -705,7 +716,21 @@ export default function App() {
   const handleRetranscribe = async (options: TranscriptionOptions) => {
     setRetranscribing(true);
     try {
-      const res = await fetch(`/api/projects/${project.project_id}/retranscribe`, {
+      // Instant client-side neural re-decoding when transcribed via ADTOF ONNX in browser!
+      if (hasBrowserActivations(project.project_id)) {
+        const decoded = retranscribeBrowserProject(project.project_id, options);
+        if (decoded) {
+          setProject((prev) => ({
+            ...prev,
+            events: decoded.events,
+            stats: decoded.stats,
+            bpm_events: decoded.bpmEvents,
+            options,
+          }));
+        }
+        return;
+      }
+      const res = await fetch(apiUrl(`/api/projects/${project.project_id}/retranscribe`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ options }),
@@ -720,7 +745,7 @@ export default function App() {
   };
 
   const handleSwitchMidiTrack = async (trackIndex: number) => {
-    const res = await fetch(`/api/projects/${project.project_id}/midi-track?track_index=${trackIndex}`, {
+    const res = await fetch(apiUrl(`/api/projects/${project.project_id}/midi-track?track_index=${trackIndex}`), {
       method: 'POST',
     });
     if (res.ok) {

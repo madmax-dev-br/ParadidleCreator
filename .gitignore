@@ -16,3 +16,4 @@ desktop/dist/
 desktop/*.zip
 functions/node_modules/
 functions/lib/
+frontend/public/ort/

@@ -15,6 +15,7 @@ import {
   buildZipBytesClient,
 } from '../utils/browserEngine';
 import { getProjectMedia } from '../utils/localMediaStore';
+import { apiUrl } from '../utils/apiBase';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -56,9 +57,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const triggerDownload = async (endpoint: string, fallbackName: string, key: 'zip' | 'rlrr' | 'midi') => {
     setDownloading(key);
     setDoneMsg(null);
+    const isClientOnlyProject =
+      !backendOnline ||
+      project.source_type === 'demo' ||
+      project.project_id.startsWith('community_') ||
+      project.project_id.startsWith('local_') ||
+      project.project_id.startsWith('browser_') ||
+      project.project_id.startsWith('neural_web_');
     try {
-      // Static GitHub Pages / offline browser export (100% functional without Python backend!)
-      if (!backendOnline) {
+      // Static GitHub Pages / browser-transcribed / community export (bundles stored MP3/OGG/MIDI cleanly!)
+      if (isClientOnlyProject) {
         const enc = new TextEncoder();
         if (key === 'rlrr') {
           const txt = buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, activeDifficulty, false);
@@ -127,7 +135,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         return;
       }
 
-      const res = await fetch(endpoint, {
+      const res = await fetch(apiUrl(endpoint), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

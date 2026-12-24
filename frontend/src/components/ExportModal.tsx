@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   Download,
@@ -16,6 +16,14 @@ import {
 } from '../utils/browserEngine';
 import { getProjectMedia } from '../utils/localMediaStore';
 import { apiUrl } from '../utils/apiBase';
+import {
+  convertAudioToParadiddleOgg,
+  ensureOggVorbisBlob,
+} from '../utils/oggEncoder';
+import {
+  extractParadiddleCover,
+  generateCoverDataUrl,
+} from '../firebase/communityService';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -36,11 +44,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [includeAudio, setIncludeAudio] = useState(Boolean(project.stems?.song || project.stems?.drums));
   const [includeMidi, setIncludeMidi] = useState(true);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
 
-  if (!isOpen) return null;
-
   const hasStems = Boolean(project.stems?.song || project.stems?.drums);
+
+  useEffect(() => {
+    setIncludeAudio(hasStems);
+  }, [project.project_id, hasStems]);
+
+  if (!isOpen) return null;
 
   const saveBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -79,41 +92,74 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           const extraFiles: Array<{ name: string; data: Uint8Array }> = [];
           let bundledSong: string | undefined;
           let bundledDrums: string | undefined;
+          let bundledPreview: string | undefined;
 
           if (includeAudio && hasStems) {
             const localM = getProjectMedia(project.project_id);
-            if (localM?.songBlob) {
-              bundledSong = localM.songFileName || project.stems?.songFileName || 'song.mp3';
-              extraFiles.push({
-                name: `${folder}/${bundledSong}`,
-                data: new Uint8Array(await localM.songBlob.arrayBuffer()),
-              });
-            } else if (project.stems?.song) {
-              const r = await fetch(project.stems.song);
-              if (r.ok) {
-                bundledSong = project.stems.songFileName || (project.stems.song.includes('.ogg') ? 'song.ogg' : 'song.mp3');
-                extraFiles.push({ name: `${folder}/${bundledSong}`, data: new Uint8Array(await r.arrayBuffer()) });
-              }
+            let rawSongBlob: Blob | null = localM?.songBlob ?? null;
+            if (!rawSongBlob && project.stems?.song) {
+              setStatusNote('Baixando áudio da faixa...');
+              const r = await fetch(apiUrl(project.stems.song));
+              if (r.ok) rawSongBlob = await r.blob();
             }
-            if (localM?.drumsBlob) {
-              bundledDrums = localM.drumsFileName || 'drums.ogg';
+
+            let existingPreview: Blob | null = null;
+            if (project.stems?.preview) {
+              const pr = await fetch(apiUrl(project.stems.preview));
+              if (pr.ok) existingPreview = await pr.blob();
+            }
+
+            if (rawSongBlob) {
+              const { songOgg, previewOgg } = await convertAudioToParadiddleOgg(
+                rawSongBlob,
+                (_pct, label) => setStatusNote(label),
+                existingPreview,
+              );
+              bundledSong = 'song.ogg';
+              bundledPreview = 'preview.ogg';
               extraFiles.push({
-                name: `${folder}/${bundledDrums}`,
-                data: new Uint8Array(await localM.drumsBlob.arrayBuffer()),
+                name: `${folder}/song.ogg`,
+                data: new Uint8Array(await songOgg.arrayBuffer()),
               });
-            } else if (project.stems?.drums) {
-              const r = await fetch(project.stems.drums);
-              if (r.ok) {
-                bundledDrums = project.stems.drumsFileName || 'drums.ogg';
-                extraFiles.push({ name: `${folder}/${bundledDrums}`, data: new Uint8Array(await r.arrayBuffer()) });
-              }
+              extraFiles.push({
+                name: `${folder}/preview.ogg`,
+                data: new Uint8Array(await previewOgg.arrayBuffer()),
+              });
+            }
+
+            let rawDrumsBlob: Blob | null = localM?.drumsBlob ?? null;
+            if (!rawDrumsBlob && project.stems?.drums) {
+              const r = await fetch(apiUrl(project.stems.drums));
+              if (r.ok) rawDrumsBlob = await r.blob();
+            }
+            if (rawDrumsBlob) {
+              setStatusNote('Empacotando stem de bateria (drums.ogg)...');
+              const drumsOgg = await ensureOggVorbisBlob(rawDrumsBlob);
+              bundledDrums = 'drums.ogg';
+              extraFiles.push({
+                name: `${folder}/drums.ogg`,
+                data: new Uint8Array(await drumsOgg.arrayBuffer()),
+              });
             }
           }
 
-          const audioOpts =
-            bundledSong || bundledDrums
-              ? { songTrack: bundledSong, drumTrack: bundledDrums }
-              : false;
+          setStatusNote('Gerando capa e partituras .rlrr v0.7...');
+          const autoCover = generateCoverDataUrl(
+            project.metadata.title,
+            project.metadata.artist,
+            project.metadata.bpm,
+          );
+          const coverEntry = await extractParadiddleCover(autoCover);
+          if (coverEntry) {
+            extraFiles.push({ name: `${folder}/${coverEntry.fileName}`, data: coverEntry.data });
+          }
+
+          const audioOpts = {
+            songTrack: bundledSong,
+            drumTrack: bundledDrums,
+            previewTrack: bundledPreview,
+            coverImagePath: coverEntry ? coverEntry.fileName : '',
+          };
 
           const diffs: DifficultyName[] = includeAllDiffs
             ? ['Easy', 'Medium', 'Hard', 'Expert']
@@ -157,6 +203,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       setDoneMsg(`Erro: ${err instanceof Error ? err.message : 'falha'}`);
     } finally {
       setDownloading(null);
+      setStatusNote(null);
     }
   };
 
@@ -192,7 +239,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 checked={includeAudio && hasStems}
                 onChange={(e) => setIncludeAudio(e.target.checked)}
               />
-              Incluir stems OGG (song.ogg sem bateria + drums.ogg + preview.ogg)
+              Incluir áudio oficial do Paradiddle (song.ogg + preview.ogg{project.stems?.drums ? ' + drums.ogg' : ''})
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -253,6 +300,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               Apenas MIDI (.mid)
             </button>
           </div>
+
+          {statusNote && (
+            <div className="flex items-center gap-2 rounded-md bg-[#09090b] border border-white/[0.08] px-3 py-2 text-[11px] text-zinc-300">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#ff4d2e] shrink-0" />
+              {statusNote}
+            </div>
+          )}
 
           {doneMsg && (
             <div className="flex items-center gap-2 rounded-md bg-white/[0.05] border border-white/[0.1] px-3 py-2 text-xs text-zinc-200">

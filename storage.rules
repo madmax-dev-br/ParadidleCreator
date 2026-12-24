@@ -22,8 +22,8 @@ service firebase.storage {
 
     function isValidAudioFile(fileName) {
       return fileName in [
-        'song.mp3', 'song.ogg', 'song.wav', 'song.m4a',
-        'drums.ogg', 'drums.mp3'
+        'song.ogg', 'drums.ogg', 'preview.ogg',
+        'song.mp3', 'song.wav', 'song.m4a', 'drums.mp3'
       ] &&
       request.resource.size > 0 &&
       request.resource.size <= 25 * 1024 * 1024 &&

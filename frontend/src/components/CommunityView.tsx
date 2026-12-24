@@ -15,14 +15,19 @@ import {
 import { User } from '../firebase/config';
 import {
   CommunitySongMeta,
-  dataUrlToBytes,
   deleteCommunitySong,
   extractFunctionError,
+  extractParadiddleCover,
   incrementSongDownloads,
   listCommunitySongs,
   loadCommunitySongFull,
   SONG_GENRES,
 } from '../firebase/communityService';
+import {
+  convertAudioToParadiddleOgg,
+  ensureOggVorbisBlob,
+  isOggVorbisBlob,
+} from '../utils/oggEncoder';
 import {
   buildMidiBytesClient,
   buildRlrrJsonClient,
@@ -111,20 +116,56 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       const safeTitle = (song.title || 'Paradiddle_Song').replace(/[^\w\-]+/g, '_');
       const enc = new TextEncoder();
 
-      // Fetch stored audio/MIDI from Firebase Storage so the Paradiddle ZIP includes the real song!
+      // Fetch stored audio/MIDI from Firebase Storage & guarantee official Paradiddle Ogg Vorbis (.ogg + preview.ogg)
       const extraFiles: Array<{ name: string; data: Uint8Array }> = [];
       let bundledSongFile: string | undefined;
       let bundledDrumsFile: string | undefined;
+      let bundledPreviewFile: string | undefined;
+
+      let fetchedPreviewBlob: Blob | null = null;
+      if (meta.media.previewUrl) {
+        try {
+          const pr = await fetch(meta.media.previewUrl);
+          if (pr.ok) fetchedPreviewBlob = await pr.blob();
+        } catch {
+          // will synthesize preview.ogg below if song exists
+        }
+      }
 
       if (meta.media.songUrl) {
         try {
           const resp = await fetch(meta.media.songUrl);
           if (resp.ok) {
-            bundledSongFile = meta.media.songFileName || 'song.mp3';
-            extraFiles.push({
-              name: `${safeTitle}/${bundledSongFile}`,
-              data: new Uint8Array(await resp.arrayBuffer()),
-            });
+            const rawSongBlob = await resp.blob();
+            if ((await isOggVorbisBlob(rawSongBlob)) && fetchedPreviewBlob && (await isOggVorbisBlob(fetchedPreviewBlob))) {
+              bundledSongFile = 'song.ogg';
+              bundledPreviewFile = 'preview.ogg';
+              extraFiles.push({
+                name: `${safeTitle}/song.ogg`,
+                data: new Uint8Array(await rawSongBlob.arrayBuffer()),
+              });
+              extraFiles.push({
+                name: `${safeTitle}/preview.ogg`,
+                data: new Uint8Array(await fetchedPreviewBlob.arrayBuffer()),
+              });
+            } else {
+              // Convert legacy MP3 or generate missing preview.ogg into official Paradiddle Ogg Vorbis!
+              const { songOgg, previewOgg } = await convertAudioToParadiddleOgg(
+                rawSongBlob,
+                undefined,
+                fetchedPreviewBlob,
+              );
+              bundledSongFile = 'song.ogg';
+              bundledPreviewFile = 'preview.ogg';
+              extraFiles.push({
+                name: `${safeTitle}/song.ogg`,
+                data: new Uint8Array(await songOgg.arrayBuffer()),
+              });
+              extraFiles.push({
+                name: `${safeTitle}/preview.ogg`,
+                data: new Uint8Array(await previewOgg.arrayBuffer()),
+              });
+            }
           }
         } catch {
           // fall back to chart-only if storage fetch fails
@@ -134,10 +175,11 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         try {
           const resp = await fetch(meta.media.drumsUrl);
           if (resp.ok) {
-            bundledDrumsFile = meta.media.drumsFileName || 'drums.ogg';
+            const drumsOgg = await ensureOggVorbisBlob(await resp.blob());
+            bundledDrumsFile = 'drums.ogg';
             extraFiles.push({
-              name: `${safeTitle}/${bundledDrumsFile}`,
-              data: new Uint8Array(await resp.arrayBuffer()),
+              name: `${safeTitle}/drums.ogg`,
+              data: new Uint8Array(await drumsOgg.arrayBuffer()),
             });
           }
         } catch {
@@ -145,10 +187,17 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         }
       }
 
-      const audioOpts =
-        bundledSongFile || bundledDrumsFile
-          ? { songTrack: bundledSongFile, drumTrack: bundledDrumsFile }
-          : false;
+      const coverEntry = await extractParadiddleCover(song.coverDataUrl);
+      if (coverEntry) {
+        extraFiles.push({ name: `${safeTitle}/${coverEntry.fileName}`, data: coverEntry.data });
+      }
+
+      const audioOpts = {
+        songTrack: bundledSongFile,
+        drumTrack: bundledDrumsFile,
+        previewTrack: bundledPreviewFile,
+        coverImagePath: coverEntry ? coverEntry.fileName : '',
+      };
 
       const diffs: DifficultyName[] = ['Easy', 'Medium', 'Hard', 'Expert'];
       const entries: Array<{ name: string; data: Uint8Array }> = diffs.map((d) => ({
@@ -156,7 +205,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, audioOpts)),
       }));
 
-      // Prefer original uploaded MIDI if stored; also always provide generated drums MIDI
       let bundledOrigMidi = false;
       if (meta.media.midiUrl) {
         try {
@@ -179,10 +227,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         });
       }
 
-      const coverBytes = dataUrlToBytes(song.coverDataUrl);
-      if (coverBytes) {
-        entries.push({ name: `${safeTitle}/cover.png`, data: coverBytes });
-      }
       entries.push(...extraFiles);
 
       const zipBytes = buildZipBytesClient(entries);

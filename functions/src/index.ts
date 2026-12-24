@@ -69,10 +69,12 @@ const ONE_HOUR_MS = 60 * 60 * 1000;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 // Media Validation Whitelists (mirrored in storage.rules)
-const ALLOWED_SONG_AUDIO_FILES = new Set(['song.mp3', 'song.ogg', 'song.wav', 'song.m4a']);
+const ALLOWED_SONG_AUDIO_FILES = new Set(['song.ogg', 'song.mp3', 'song.wav', 'song.m4a']);
 const ALLOWED_DRUMS_AUDIO_FILES = new Set(['drums.ogg', 'drums.mp3']);
+const ALLOWED_PREVIEW_AUDIO_FILES = new Set(['preview.ogg']);
 const ALLOWED_MIDI_FILES = new Set(['original.mid']);
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
 const MAX_MIDI_BYTES = 2 * 1024 * 1024;
 
 interface MediaSlotInput {
@@ -87,6 +89,9 @@ export interface VerifiedSongMedia {
   drumsUrl?: string;
   drumsFileName?: string;
   drumsSizeBytes?: number;
+  previewUrl?: string;
+  previewFileName?: string;
+  previewSizeBytes?: number;
   midiUrl?: string;
   midiFileName?: string;
   midiSizeBytes?: number;
@@ -383,6 +388,18 @@ export const finalizeSongMedia = onCall(CALLABLE_OPTS, async (request) => {
     verifiedMedia.drumsUrl = drumsSlot.url;
     verifiedMedia.drumsFileName = drumsSlot.fileName;
     verifiedMedia.drumsSizeBytes = drumsSlot.sizeBytes;
+  }
+
+  const previewSlot = await verifySlot(
+    parseMediaSlotInput(payload.previewFile),
+    ALLOWED_PREVIEW_AUDIO_FILES,
+    MAX_PREVIEW_BYTES,
+    'prévia de áudio',
+  );
+  if (previewSlot) {
+    verifiedMedia.previewUrl = previewSlot.url;
+    verifiedMedia.previewFileName = previewSlot.fileName;
+    verifiedMedia.previewSizeBytes = previewSlot.sizeBytes;
   }
 
   const midiSlot = await verifySlot(

@@ -115,7 +115,14 @@ export function buildRlrrJsonClient(
   events: DrumHit[],
   bpmEvents: BpmPoint[],
   difficulty: DifficultyName,
-  audioOptions: boolean | { songTrack?: string; drumTrack?: string; previewTrack?: string } = false,
+  audioOptions:
+    | boolean
+    | {
+        songTrack?: string;
+        drumTrack?: string;
+        previewTrack?: string;
+        coverImagePath?: string;
+      } = false,
 ): string {
   const filtered = filterDifficultyShared(events, difficulty);
   const lastTime = filtered.length ? filtered[filtered.length - 1].time : 0;
@@ -125,14 +132,17 @@ export function buildRlrrJsonClient(
   let songTracks: string[] = [];
   let drumTracks: string[] = [];
   let songPreview = '';
+  let coverImagePath = '';
   if (audioOptions === true) {
     songTracks = ['song.ogg'];
     drumTracks = ['drums.ogg'];
     songPreview = 'preview.ogg';
+    coverImagePath = 'cover.png';
   } else if (audioOptions && typeof audioOptions === 'object') {
     if (audioOptions.songTrack) songTracks = [audioOptions.songTrack];
     if (audioOptions.drumTrack) drumTracks = [audioOptions.drumTrack];
     if (audioOptions.previewTrack) songPreview = audioOptions.previewTrack;
+    if (audioOptions.coverImagePath !== undefined) coverImagePath = audioOptions.coverImagePath;
   }
 
   const obj = {
@@ -141,7 +151,7 @@ export function buildRlrrJsonClient(
     recordingMetadata: {
       title: metadata.title || 'Untitled Song',
       description: metadata.description || 'Generated with Paradiddle Studio',
-      coverImagePath: 'cover.png',
+      coverImagePath,
       artist: metadata.artist || 'Unknown Artist',
       creator: metadata.creator || 'Paradiddle Studio',
       length,

@@ -362,9 +362,9 @@ async function installCommunitySong(songId, targetMode = "quest", pcvrDir = "") 
     const audioFiles = {};
     const media = meta.media && typeof meta.media === "object" ? meta.media : {};
 
-    // Download stored audio stems & original MIDI from Firebase Storage if attached
+    // Download stored official Paradiddle VR Ogg Vorbis audio & MIDI from Firebase Storage
     if (media.songUrl) {
-      const songName = sanitizeFolderName(media.songFileName || "song.mp3", "song.mp3");
+      const songName = sanitizeFolderName(media.songFileName || "song.ogg", "song.ogg");
       mainWindow?.webContents.send("status:log", { message: `Baixando áudio (${songName}) do Firebase Storage...` });
       const res = await fetch(media.songUrl);
       if (res.ok) {
@@ -381,6 +381,14 @@ async function installCommunitySong(songId, targetMode = "quest", pcvrDir = "") 
         audioFiles.drumTrack = drumsName;
       }
     }
+    if (media.previewUrl) {
+      const previewName = sanitizeFolderName(media.previewFileName || "preview.ogg", "preview.ogg");
+      const res = await fetch(media.previewUrl);
+      if (res.ok) {
+        await fsp.writeFile(path.join(songDir, previewName), Buffer.from(await res.arrayBuffer()));
+        audioFiles.previewTrack = previewName;
+      }
+    }
     if (media.midiUrl) {
       const midiName = sanitizeFolderName(media.midiFileName || "original.mid", "original.mid");
       const res = await fetch(media.midiUrl);
@@ -389,13 +397,21 @@ async function installCommunitySong(songId, targetMode = "quest", pcvrDir = "") 
       }
     }
 
+    if (meta.coverDataUrl && String(meta.coverDataUrl).includes(",")) {
+      const rawCover = String(meta.coverDataUrl);
+      const isPng = rawCover.startsWith("data:image/png");
+      const isJpeg = rawCover.startsWith("data:image/jpeg") || rawCover.startsWith("data:image/jpg");
+      if (isPng || isJpeg) {
+        const coverFileName = isPng ? "cover.png" : "cover.jpg";
+        const b64 = rawCover.split(",")[1];
+        await fsp.writeFile(path.join(songDir, coverFileName), Buffer.from(b64, "base64"));
+        audioFiles.coverFileName = coverFileName;
+      }
+    }
+
     for (const diff of ["Easy", "Medium", "Hard", "Expert"]) {
       const rlrr = buildRlrrJson(meta, chart, diff, audioFiles);
       await fsp.writeFile(path.join(songDir, `${folderName}_${diff}.rlrr`), rlrr, "utf8");
-    }
-    if (meta.coverDataUrl && String(meta.coverDataUrl).includes(",")) {
-      const b64 = String(meta.coverDataUrl).split(",")[1];
-      await fsp.writeFile(path.join(songDir, "cover.png"), Buffer.from(b64, "base64"));
     }
 
     const installedPath =

@@ -21,8 +21,11 @@ import { DEFAULT_TRANSCRIPTION_OPTIONS } from '../utils/drumKitConfig';
 import {
   MAX_STORAGE_AUDIO_BYTES,
   MAX_STORAGE_MIDI_BYTES,
-  resolveCanonicalAudioSlot,
 } from '../utils/localMediaStore';
+import {
+  convertAudioToParadiddleOgg,
+  ensureOggVorbisBlob,
+} from '../utils/oggEncoder';
 
 export const SONG_GENRES = [
   'Rock',
@@ -45,6 +48,9 @@ export interface CommunitySongMedia {
   drumsUrl?: string;
   drumsFileName?: string;
   drumsSizeBytes?: number;
+  previewUrl?: string;
+  previewFileName?: string;
+  previewSizeBytes?: number;
   midiUrl?: string;
   midiFileName?: string;
   midiSizeBytes?: number;
@@ -79,6 +85,7 @@ export interface PublishMediaFiles {
   songFileName?: string;
   drumsBlob?: Blob | null;
   drumsFileName?: string;
+  previewBlob?: Blob | null;
   midiBlob?: Blob | null;
   midiFileName?: string;
 }
@@ -138,6 +145,9 @@ function parseMediaField(raw: unknown): CommunitySongMedia {
   if (typeof m.drumsUrl === 'string' && m.drumsUrl) out.drumsUrl = m.drumsUrl;
   if (typeof m.drumsFileName === 'string' && m.drumsFileName) out.drumsFileName = m.drumsFileName;
   if (typeof m.drumsSizeBytes === 'number') out.drumsSizeBytes = m.drumsSizeBytes;
+  if (typeof m.previewUrl === 'string' && m.previewUrl) out.previewUrl = m.previewUrl;
+  if (typeof m.previewFileName === 'string' && m.previewFileName) out.previewFileName = m.previewFileName;
+  if (typeof m.previewSizeBytes === 'number') out.previewSizeBytes = m.previewSizeBytes;
   if (typeof m.midiUrl === 'string' && m.midiUrl) out.midiUrl = m.midiUrl;
   if (typeof m.midiFileName === 'string' && m.midiFileName) out.midiFileName = m.midiFileName;
   if (typeof m.midiSizeBytes === 'number') out.midiSizeBytes = m.midiSizeBytes;
@@ -187,7 +197,7 @@ export function extractFunctionError(err: unknown, fallback = 'Erro ao comunicar
   return { message: fallback, retryAfterSec, isRateLimited };
 }
 
-/** Resize & square-crop uploaded album cover into a crisp lightweight WebP/JPEG data URL (< 90 KB) */
+/** Resize & square-crop uploaded album cover into a Paradiddle-compatible JPEG data URL (< 90 KB) */
 export function compressCoverImage(file: File, maxSize = 400): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -207,11 +217,11 @@ export function compressCoverImage(file: File, maxSize = 400): Promise<string> {
         const side = Math.min(img.width, img.height);
         const sx = (img.width - side) / 2;
         const sy = (img.height - side) / 2;
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(0, 0, maxSize, maxSize);
         ctx.drawImage(img, sx, sy, side, side, 0, 0, maxSize, maxSize);
-        let dataUrl = canvas.toDataURL('image/webp', 0.82);
-        if (!dataUrl.startsWith('data:image/webp') || dataUrl.length > 260000) {
-          dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-        }
+        // Always JPEG (Unreal Engine 4 / Paradiddle VR supports JPEG & PNG natively, NOT WebP!)
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
         resolve(dataUrl);
       };
       img.src = String(reader.result);
@@ -279,7 +289,7 @@ export function generateCoverDataUrl(title: string, artist: string, bpm: number)
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-/** Convert dataURL to PNG/JPEG Uint8Array for bundling inside Paradiddle ZIP exports */
+/** Convert dataURL to raw bytes */
 export function dataUrlToBytes(dataUrl: string): Uint8Array | null {
   if (!dataUrl || !dataUrl.includes(',')) return null;
   try {
@@ -291,6 +301,43 @@ export function dataUrlToBytes(dataUrl: string): Uint8Array | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Convert cover dataURL into genuine PNG or JPEG bytes with matching Paradiddle-safe filename
+ * (`cover.jpg` or `cover.png`). Automatically transcodes legacy WebP data URLs to PNG so
+ * Unreal Engine 4 / Paradiddle VR on Quest 3 always renders the album cover cleanly!
+ */
+export async function extractParadiddleCover(
+  dataUrl: string,
+): Promise<{ fileName: string; data: Uint8Array } | null> {
+  if (!dataUrl || !dataUrl.includes(',')) return null;
+  if (dataUrl.startsWith('data:image/webp')) {
+    try {
+      const converted = await new Promise<string>((resolve, reject) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('invalid cover'));
+        img.onload = () => {
+          const c = document.createElement('canvas');
+          c.width = img.width || 400;
+          c.height = img.height || 400;
+          const ctx = c.getContext('2d');
+          if (!ctx) return reject(new Error('no canvas'));
+          ctx.drawImage(img, 0, 0);
+          resolve(c.toDataURL('image/jpeg', 0.88));
+        };
+        img.src = dataUrl;
+      });
+      const bytes = dataUrlToBytes(converted);
+      return bytes ? { fileName: 'cover.jpg', data: bytes } : null;
+    } catch {
+      return null;
+    }
+  }
+  const bytes = dataUrlToBytes(dataUrl);
+  if (!bytes) return null;
+  const fileName = dataUrl.startsWith('data:image/png') ? 'cover.png' : 'cover.jpg';
+  return { fileName, data: bytes };
 }
 
 export async function listCommunitySongs(maxItems = 80): Promise<CommunitySongMeta[]> {
@@ -426,6 +473,7 @@ export async function loadCommunitySongFull(
     stems: {
       song: media.songUrl || null,
       drums: media.drumsUrl || null,
+      preview: media.previewUrl || null,
       midi: media.midiUrl || null,
       songFileName: media.songFileName,
       drumsFileName: media.drumsFileName,
@@ -517,19 +565,38 @@ export async function publishCommunitySong(
     throw new Error('A partitura precisa ter pelo menos 1 nota de bateria.');
   }
 
-  // Validate media file sizes up front before consuming a publish quota slot
   const mf = input.mediaFiles;
-  if (mf?.songBlob && mf.songBlob.size > MAX_STORAGE_AUDIO_BYTES) {
-    throw new Error('O arquivo de áudio excede o limite de 25 MB.');
-  }
-  if (mf?.drumsBlob && mf.drumsBlob.size > MAX_STORAGE_AUDIO_BYTES) {
-    throw new Error('O stem de bateria excede o limite de 25 MB.');
-  }
   if (mf?.midiBlob && mf.midiBlob.size > MAX_STORAGE_MIDI_BYTES) {
     throw new Error('O arquivo MIDI excede o limite de 2 MB.');
   }
 
-  const hasAnyMedia = Boolean(mf?.songBlob || mf?.drumsBlob || mf?.midiBlob);
+  // Step 0: Convert any MP3 / WAV / M4A into official Paradiddle VR Ogg Vorbis (`song.ogg` + `preview.ogg`)
+  // BEFORE creating the Firestore doc or opening the 10-minute upload ticket!
+  let readySongOgg: Blob | null = null;
+  let readyPreviewOgg: Blob | null = null;
+  let readyDrumsOgg: Blob | null = null;
+
+  if (mf?.songBlob) {
+    const converted = await convertAudioToParadiddleOgg(
+      mf.songBlob,
+      (pct, label) => onProgress?.(Math.round(pct * 0.35), label),
+      mf.previewBlob,
+    );
+    readySongOgg = converted.songOgg;
+    readyPreviewOgg = converted.previewOgg;
+    if (readySongOgg.size > MAX_STORAGE_AUDIO_BYTES) {
+      throw new Error('O arquivo song.ogg convertido excede o limite máximo de 25 MB.');
+    }
+  }
+  if (mf?.drumsBlob) {
+    onProgress?.(36, 'Verificando stem de bateria em Ogg Vorbis (drums.ogg)...');
+    readyDrumsOgg = await ensureOggVorbisBlob(mf.drumsBlob);
+    if (readyDrumsOgg.size > MAX_STORAGE_AUDIO_BYTES) {
+      throw new Error('O stem drums.ogg excede o limite máximo de 25 MB.');
+    }
+  }
+
+  const hasAnyMedia = Boolean(readySongOgg || readyDrumsOgg || readyPreviewOgg || mf?.midiBlob);
 
   const cappedEvents = input.events.slice(0, 18000);
   const compactEvents = cappedEvents.map((e) => ({
@@ -562,7 +629,7 @@ export async function publishCommunitySong(
     Math.min(3600, Number(Math.max(input.duration || 0, lastNoteTime + 1).toFixed(2))),
   );
 
-  onProgress?.(10, 'Validando partitura e criando registro...');
+  onProgress?.(40, 'Validando partitura e criando registro...');
 
   const res = await publishSongFn({
     title: safeTitle,
@@ -585,32 +652,25 @@ export async function publishCommunitySong(
 
   const songId = res.data.songId;
 
-  // Step 2: Upload MP3/OGG/WAV/MIDI into Firebase Storage under the 10-min ticket window
-  if (hasAnyMedia && mf) {
+  // Step 2: Upload official Paradiddle VR Ogg Vorbis (`song.ogg`, `preview.ogg`, `drums.ogg`) + `original.mid`
+  if (hasAnyMedia) {
     const tasks: Array<{
-      slot: 'song' | 'drums' | 'midi';
+      slot: 'song' | 'drums' | 'preview' | 'midi';
       fileName: string;
       contentType: string;
       blob: Blob;
     }> = [];
 
-    if (mf.songBlob) {
-      const resolved = resolveCanonicalAudioSlot(
-        mf.songFileName || 'song.mp3',
-        mf.songBlob.type || 'audio/mpeg',
-        'song',
-      );
-      tasks.push({ slot: 'song', ...resolved, blob: mf.songBlob });
+    if (readySongOgg) {
+      tasks.push({ slot: 'song', fileName: 'song.ogg', contentType: 'audio/ogg', blob: readySongOgg });
     }
-    if (mf.drumsBlob) {
-      const resolved = resolveCanonicalAudioSlot(
-        mf.drumsFileName || 'drums.ogg',
-        mf.drumsBlob.type || 'audio/ogg',
-        'drums',
-      );
-      tasks.push({ slot: 'drums', ...resolved, blob: mf.drumsBlob });
+    if (readyDrumsOgg) {
+      tasks.push({ slot: 'drums', fileName: 'drums.ogg', contentType: 'audio/ogg', blob: readyDrumsOgg });
     }
-    if (mf.midiBlob) {
+    if (readyPreviewOgg) {
+      tasks.push({ slot: 'preview', fileName: 'preview.ogg', contentType: 'audio/ogg', blob: readyPreviewOgg });
+    }
+    if (mf?.midiBlob) {
       tasks.push({
         slot: 'midi',
         fileName: 'original.mid',
@@ -630,17 +690,18 @@ export async function publishCommunitySong(
         t.contentType,
         (filePct) => {
           const uploadedSoFar = completedBytes + (filePct / 100) * t.blob.size;
-          const overall = Math.round(15 + (uploadedSoFar / totalBytes) * 75);
+          const overall = Math.round(45 + (uploadedSoFar / totalBytes) * 47);
           onProgress?.(overall, `Enviando ${t.fileName} para o Firebase Storage (${Math.round(filePct)}%)...`);
         },
       );
       completedBytes += t.blob.size;
       if (t.slot === 'song') finalizePayload.songFile = { fileName: t.fileName, downloadUrl: url };
       if (t.slot === 'drums') finalizePayload.drumsFile = { fileName: t.fileName, downloadUrl: url };
+      if (t.slot === 'preview') finalizePayload.previewFile = { fileName: t.fileName, downloadUrl: url };
       if (t.slot === 'midi') finalizePayload.midiFile = { fileName: t.fileName, downloadUrl: url };
     }
 
-    onProgress?.(94, 'Verificando arquivos no servidor...');
+    onProgress?.(95, 'Verificando arquivos no servidor...');
     await finalizeSongMediaFn(finalizePayload);
   }
 

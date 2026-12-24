@@ -72,6 +72,8 @@ function buildRlrrJson(meta, chart, difficulty, audioFiles = {}) {
   const compMap = { Easy: 1, Medium: 2, Hard: 4, Expert: 5 };
   const songTracks = audioFiles && audioFiles.songTrack ? [audioFiles.songTrack] : [];
   const drumTracks = audioFiles && audioFiles.drumTrack ? [audioFiles.drumTrack] : [];
+  const songPreview = audioFiles && audioFiles.previewTrack ? audioFiles.previewTrack : "";
+  const coverImagePath = audioFiles && audioFiles.coverFileName ? audioFiles.coverFileName : "";
 
   return JSON.stringify(
     {
@@ -80,7 +82,7 @@ function buildRlrrJson(meta, chart, difficulty, audioFiles = {}) {
       recordingMetadata: {
         title: meta.title || "Untitled Song",
         description: meta.description || "Installed via Paradiddle Studio Quest Sync",
-        coverImagePath: meta.coverDataUrl ? "cover.png" : "",
+        coverImagePath,
         artist: meta.artist || "Unknown Artist",
         creator: meta.authorName || "Paradiddle Studio",
         length,
@@ -89,7 +91,7 @@ function buildRlrrJson(meta, chart, difficulty, audioFiles = {}) {
       audioFileData: {
         songTracks,
         drumTracks,
-        songPreview: "",
+        songPreview,
         calibrationOffset: Math.round(chart.calibrationOffsetMs || 0)
       },
       instruments: DEFAULT_PARADIDDLE_KIT,

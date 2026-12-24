@@ -223,6 +223,13 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           out.drumsFileName = project.stems.drumsFileName || 'drums.ogg';
         }
       }
+
+      if (project.stems?.preview) {
+        const resp = await fetch(apiUrl(project.stems.preview));
+        if (resp.ok) {
+          out.previewBlob = await resp.blob();
+        }
+      }
     }
 
     if (attachedMidiFile) {
@@ -565,7 +572,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                       {activeAudioSummary || 'Nenhum áudio anexado (apenas bateria 3D)'}
                     </div>
                     <div className="text-[10px] text-zinc-500">
-                      Toca sincronizado no Studio 3D e entra automaticamente no ZIP e Quest 3.
+                      Convertido automaticamente para <span className="font-mono text-zinc-400">song.ogg + preview.ogg</span> (Ogg Vorbis 44.1 kHz oficial do Paradiddle VR).
                     </div>
                   </div>
                 </div>

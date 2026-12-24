@@ -17,6 +17,7 @@ import {
 import { DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
 import { User } from '../firebase/config';
 import {
+  ALL_DIFFICULTIES,
   CommunitySongMeta,
   extractFunctionError,
   fetchUserPublishQuota,
@@ -69,7 +70,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [artist, setArtist] = useState(project.metadata.artist);
   const [album, setAlbum] = useState('');
   const [genre, setGenre] = useState<string>('Rock');
-  const [difficulty, setDifficulty] = useState<DifficultyName>(activeDifficulty);
+  const [selectedDifficulties, setSelectedDifficulties] = useState<DifficultyName[]>([...ALL_DIFFICULTIES]);
   const [complexity, setComplexity] = useState<number>(project.metadata.complexity || 3);
   const [bpm, setBpm] = useState<number>(Math.round(project.metadata.bpm || 120));
   const [description, setDescription] = useState(project.metadata.description || '');
@@ -108,7 +109,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setArtist(editingSong.artist || '');
         setAlbum(editingSong.album || '');
         setGenre(editingSong.genre || 'Rock');
-        setDifficulty(editingSong.difficulty || activeDifficulty);
+        setSelectedDifficulties(
+          editingSong.difficulties && editingSong.difficulties.length > 0
+            ? [...editingSong.difficulties]
+            : [...ALL_DIFFICULTIES],
+        );
         setComplexity(editingSong.complexity || 3);
         setBpm(Math.round((includeChartOnEdit ? project.metadata.bpm : editingSong.bpm) || 120));
         setDescription(editingSong.description || '');
@@ -123,7 +128,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setGenre('Rock');
         setBpm(Math.round(project.metadata.bpm || 120));
         setComplexity(project.metadata.complexity || 3);
-        setDifficulty(activeDifficulty);
+        setSelectedDifficulties([...ALL_DIFFICULTIES]);
         setDescription(project.metadata.description || '');
         setYoutubeUrl(project.metadata.youtube_url || '');
         setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
@@ -301,6 +306,20 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     return out;
   };
 
+  const toggleDifficulty = (d: DifficultyName) => {
+    setSelectedDifficulties((prev) => {
+      if (prev.includes(d)) {
+        // Keep at least 1 difficulty selected
+        if (prev.length <= 1) return prev;
+        return prev.filter((item) => item !== d);
+      }
+      return ALL_DIFFICULTIES.filter((level) => level === d || prev.includes(level));
+    });
+  };
+
+  const primaryDifficulty: DifficultyName =
+    selectedDifficulties[selectedDifficulties.length - 1] || activeDifficulty || 'Expert';
+
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
@@ -336,7 +355,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           coverDataUrl: previewCover,
           bpm: Number(bpm) || 120,
           duration: shouldSendChart ? project.metadata.length || editingSong.duration : editingSong.duration,
-          difficulty,
+          difficulty: primaryDifficulty,
+          difficulties: selectedDifficulties,
           complexity,
           youtubeUrl: youtubeUrl.trim(),
           youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
@@ -375,7 +395,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           coverDataUrl: previewCover,
           bpm: Number(bpm) || 120,
           duration: project.metadata.length || 0,
-          difficulty,
+          difficulty: primaryDifficulty,
+          difficulties: selectedDifficulties,
           complexity,
           youtubeUrl: youtubeUrl.trim(),
           youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
@@ -638,38 +659,51 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-2.5">
                   <div>
-                    <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                      <span>Dificuldade Base</span>
+                    <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
+                      <span>Níveis incluídos na música</span>
                       <HelpTooltip
-                        title="Dificuldade Base"
-                        text="Define o nível principal exibido no catálogo da comunidade. Ao baixar o .zip, os 4 níveis (Easy, Medium, Hard e Expert) são sempre gerados automaticamente."
+                        title="Níveis de dificuldade"
+                        text="Escolha quais níveis serão exibidos na página da música e gerados automaticamente ao baixar o pacote .zip para o Paradiddle VR."
                       />
                     </label>
-                    <select
-                      value={difficulty}
-                      onChange={(e) => setDifficulty(e.target.value as DifficultyName)}
-                      className="w-full px-2.5 py-1.5 rounded-md bg-[#09090b] border border-white/[0.09] text-xs text-zinc-100"
-                    >
-                      {(['Easy', 'Medium', 'Hard', 'Expert'] as DifficultyName[]).map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {ALL_DIFFICULTIES.map((d) => {
+                        const checked = selectedDifficulties.includes(d);
+                        return (
+                          <label
+                            key={d}
+                            className={`flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer select-none transition ${
+                              checked
+                                ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                                : 'bg-[#09090b] border-white/[0.09] text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleDifficulty(d)}
+                              className="accent-[#ff4d2e] w-3 h-3"
+                            />
+                            <span>{d}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                      Complexidade (1–5)
-                    </label>
+                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                      <span>Complexidade geral (1–5)</span>
+                      <span className="font-mono text-zinc-300">{complexity}/5</span>
+                    </div>
                     <input
                       type="range"
                       min={1}
                       max={5}
                       value={complexity}
                       onChange={(e) => setComplexity(Number(e.target.value))}
-                      className="w-full mt-2"
+                      className="w-full"
                     />
                   </div>
                 </div>

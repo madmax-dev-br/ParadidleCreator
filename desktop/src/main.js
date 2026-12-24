@@ -409,7 +409,11 @@ async function installCommunitySong(songId, targetMode = "quest", pcvrDir = "") 
       }
     }
 
-    for (const diff of ["Easy", "Medium", "Hard", "Expert"]) {
+    const diffs =
+      Array.isArray(meta.difficulties) && meta.difficulties.length > 0
+        ? meta.difficulties
+        : ["Easy", "Medium", "Hard", "Expert"];
+    for (const diff of diffs) {
       const rlrr = buildRlrrJson(meta, chart, diff, audioFiles);
       await fsp.writeFile(path.join(songDir, `${folderName}_${diff}.rlrr`), rlrr, "utf8");
     }

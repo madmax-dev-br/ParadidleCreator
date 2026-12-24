@@ -309,6 +309,7 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     duration,
     noteCount: chart.noteCount,
     difficulty: meta.difficulty,
+    difficulties: meta.difficulties,
     complexity: meta.complexity,
     youtubeUrl: meta.youtubeUrl,
     youtubeOffsetMs: meta.youtubeOffsetMs,
@@ -351,6 +352,7 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     duration,
     noteCount: chart.noteCount,
     difficulty: meta.difficulty,
+    difficulties: meta.difficulties,
     complexity: meta.complexity,
     youtubeUrl: meta.youtubeUrl,
     youtubeOffsetMs: meta.youtubeOffsetMs,
@@ -604,6 +606,9 @@ export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
         duration: Number(existing.duration || 10),
         noteCount: Number(existing.noteCount || 0),
         difficulty: String(existing.difficulty || 'Expert'),
+        difficulties: Array.isArray(existing.difficulties)
+          ? existing.difficulties
+          : ['Easy', 'Medium', 'Hard', 'Expert'],
         complexity: Number(existing.complexity || 3),
         youtubeUrl: String(existing.youtubeUrl || ''),
         youtubeOffsetMs: Number(existing.youtubeOffsetMs || 0),
@@ -644,6 +649,7 @@ export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
     duration: finalDuration,
     noteCount: finalNoteCount,
     difficulty: meta.difficulty,
+    difficulties: meta.difficulties,
     complexity: meta.complexity,
     youtubeUrl: meta.youtubeUrl,
     youtubeOffsetMs: meta.youtubeOffsetMs,
@@ -677,6 +683,7 @@ export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
     duration: finalDuration,
     noteCount: finalNoteCount,
     difficulty: meta.difficulty,
+    difficulties: meta.difficulties,
     complexity: meta.complexity,
     youtubeUrl: meta.youtubeUrl,
     youtubeOffsetMs: meta.youtubeOffsetMs,
@@ -750,6 +757,9 @@ export const restoreSongVersion = onCall(CALLABLE_OPTS, async (request) => {
     duration: Number(src.duration || existing.duration || 10),
     noteCount: Number(src.noteCount || 0),
     difficulty: src.difficulty ?? 'Expert',
+    difficulties: Array.isArray(src.difficulties)
+      ? src.difficulties
+      : ['Easy', 'Medium', 'Hard', 'Expert'],
     complexity: Number(src.complexity || 3),
     youtubeUrl: src.youtubeUrl ?? '',
     youtubeOffsetMs: Number(src.youtubeOffsetMs || 0),

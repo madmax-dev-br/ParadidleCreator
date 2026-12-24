@@ -48,6 +48,30 @@ export const SONG_GENRES = [
 
 export type SongGenre = (typeof SONG_GENRES)[number];
 
+export const ALL_DIFFICULTIES: DifficultyName[] = ['Easy', 'Medium', 'Hard', 'Expert'];
+
+export const DIFFICULTY_BADGE_CLASS: Record<DifficultyName, string> = {
+  Easy: 'bg-emerald-500/12 text-emerald-300 border-emerald-500/25',
+  Medium: 'bg-sky-500/12 text-sky-300 border-sky-500/25',
+  Hard: 'bg-amber-500/12 text-amber-300 border-amber-500/25',
+  Expert: 'bg-[#ff4d2e]/15 text-[#ff836b] border-[#ff4d2e]/30',
+};
+
+function parseDifficultiesField(raw: unknown): DifficultyName[] {
+  if (Array.isArray(raw) && raw.length > 0) {
+    const validSet = new Set(ALL_DIFFICULTIES);
+    const picked = new Set<DifficultyName>();
+    for (const item of raw) {
+      if (typeof item === 'string' && validSet.has(item as DifficultyName)) {
+        picked.add(item as DifficultyName);
+      }
+    }
+    const ordered = ALL_DIFFICULTIES.filter((d) => picked.has(d));
+    if (ordered.length > 0) return ordered;
+  }
+  return [...ALL_DIFFICULTIES];
+}
+
 export interface CommunitySongMedia {
   songUrl?: string;
   songFileName?: string;
@@ -75,6 +99,7 @@ export interface CommunitySongMeta {
   duration: number;
   noteCount: number;
   difficulty: DifficultyName;
+  difficulties: DifficultyName[];
   complexity: number;
   youtubeUrl: string;
   youtubeOffsetMs: number;
@@ -106,6 +131,7 @@ export interface SongVersionSnapshot {
   duration: number;
   noteCount: number;
   difficulty: DifficultyName;
+  difficulties: DifficultyName[];
   complexity: number;
   youtubeUrl: string;
   youtubeOffsetMs: number;
@@ -145,6 +171,7 @@ export interface PublishSongInput {
   bpm: number;
   duration: number;
   difficulty: DifficultyName;
+  difficulties?: DifficultyName[];
   complexity: number;
   youtubeUrl: string;
   youtubeOffsetMs: number;
@@ -237,6 +264,7 @@ function decodeSongMetaDoc(id: string, d: Record<string, unknown>): CommunitySon
     duration: Number(d.duration || 0),
     noteCount: Number(d.noteCount || 0),
     difficulty: (d.difficulty as DifficultyName) || 'Expert',
+    difficulties: parseDifficultiesField(d.difficulties),
     complexity: Number(d.complexity || 3),
     youtubeUrl: String(d.youtubeUrl || ''),
     youtubeOffsetMs: Number(d.youtubeOffsetMs || 0),
@@ -588,6 +616,7 @@ export async function listSongVersions(songId: string): Promise<SongVersionSnaps
       duration: Number(d.duration || 0),
       noteCount: Number(d.noteCount || 0),
       difficulty: (d.difficulty as DifficultyName) || 'Expert',
+      difficulties: parseDifficultiesField(d.difficulties),
       complexity: Number(d.complexity || 3),
       youtubeUrl: String(d.youtubeUrl || ''),
       youtubeOffsetMs: Number(d.youtubeOffsetMs || 0),
@@ -883,6 +912,10 @@ export async function publishCommunitySong(
     bpm: Number(Math.max(30, Math.min(320, input.bpm || 120)).toFixed(2)),
     duration,
     difficulty: input.difficulty || 'Expert',
+    difficulties:
+      input.difficulties && input.difficulties.length > 0
+        ? input.difficulties
+        : [...ALL_DIFFICULTIES],
     complexity: Math.max(1, Math.min(5, Math.round(input.complexity || 3))),
     youtubeUrl: (input.youtubeUrl || '').trim().slice(0, 240),
     youtubeOffsetMs: Math.max(-30000, Math.min(30000, Math.round(input.youtubeOffsetMs || 0))),
@@ -965,6 +998,7 @@ export async function updateCommunitySong(
   if (updates.bpm !== undefined) payload.bpm = updates.bpm;
   if (updates.duration !== undefined) payload.duration = updates.duration;
   if (updates.difficulty !== undefined) payload.difficulty = updates.difficulty;
+  if (updates.difficulties !== undefined) payload.difficulties = updates.difficulties;
   if (updates.complexity !== undefined) payload.complexity = updates.complexity;
   if (updates.youtubeUrl !== undefined) payload.youtubeUrl = updates.youtubeUrl.trim().slice(0, 240);
   if (updates.youtubeOffsetMs !== undefined) payload.youtubeOffsetMs = updates.youtubeOffsetMs;
@@ -1117,7 +1151,10 @@ export async function downloadCommunitySongZip(
     coverImagePath: coverEntry ? coverEntry.fileName : '',
   };
 
-  const diffs: DifficultyName[] = ['Easy', 'Medium', 'Hard', 'Expert'];
+  const diffs: DifficultyName[] =
+    meta.difficulties && meta.difficulties.length > 0
+      ? meta.difficulties
+      : [...ALL_DIFFICULTIES];
   const entries: Array<{ name: string; data: Uint8Array }> = diffs.map((d) => ({
     name: `${safeTitle}/${safeTitle}_${d}.rlrr`,
     data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, audioOpts)),

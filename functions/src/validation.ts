@@ -12,7 +12,8 @@ export const ALLOWED_GENRES = new Set([
   'Outros',
 ]);
 
-export const ALLOWED_DIFFICULTIES = new Set(['Easy', 'Medium', 'Hard', 'Expert']);
+export const DIFFICULTY_ORDER = ['Easy', 'Medium', 'Hard', 'Expert'] as const;
+export const ALLOWED_DIFFICULTIES = new Set<string>(DIFFICULTY_ORDER);
 
 export const CANONICAL_DRUM_IDS = new Set([
   'kick',
@@ -55,6 +56,7 @@ export interface ValidatedSongMetadata {
   bpm: number;
   duration: number;
   difficulty: string;
+  difficulties: string[];
   complexity: number;
   youtubeUrl: string;
   youtubeOffsetMs: number;
@@ -206,10 +208,33 @@ export function validateSongMetadata(raw: Record<string, unknown>): ValidatedSon
   const coverDataUrl = validateCoverDataUrl(raw.coverDataUrl);
   const bpm = Number(asBoundedNumber(raw.bpm, 'BPM', 30, 320, 120).toFixed(2));
   const duration = Number(asBoundedNumber(raw.duration, 'duração', 1, 3600, 10).toFixed(2));
-  const rawDifficulty = asTrimmedString(raw.difficulty ?? 'Expert', 'dificuldade', 1, 20);
-  if (!ALLOWED_DIFFICULTIES.has(rawDifficulty)) {
-    throw new HttpsError('invalid-argument', 'Dificuldade inválida (Easy, Medium, Hard ou Expert).');
+  let difficulties: string[] = [...DIFFICULTY_ORDER];
+  if (raw.difficulties !== undefined) {
+    if (!Array.isArray(raw.difficulties) || raw.difficulties.length === 0) {
+      throw new HttpsError(
+        'invalid-argument',
+        'Selecione pelo menos 1 nível de dificuldade (Easy, Medium, Hard ou Expert).',
+      );
+    }
+    const picked = new Set<string>();
+    for (const item of raw.difficulties) {
+      const val = typeof item === 'string' ? item.trim() : '';
+      if (!ALLOWED_DIFFICULTIES.has(val)) {
+        throw new HttpsError('invalid-argument', `Dificuldade inválida ("${val}").`);
+      }
+      picked.add(val);
+    }
+    difficulties = DIFFICULTY_ORDER.filter((d) => picked.has(d));
   }
+
+  const rawDifficulty =
+    typeof raw.difficulty === 'string' && ALLOWED_DIFFICULTIES.has(raw.difficulty.trim())
+      ? raw.difficulty.trim()
+      : difficulties[difficulties.length - 1];
+  const difficulty = difficulties.includes(rawDifficulty)
+    ? rawDifficulty
+    : difficulties[difficulties.length - 1];
+
   const complexity = Math.round(asBoundedNumber(raw.complexity, 'complexidade', 1, 5, 3));
   const youtubeUrl = validateYoutubeUrl(raw.youtubeUrl);
   const youtubeOffsetMs = Math.round(
@@ -225,7 +250,8 @@ export function validateSongMetadata(raw: Record<string, unknown>): ValidatedSon
     coverDataUrl,
     bpm,
     duration,
-    difficulty: rawDifficulty,
+    difficulty,
+    difficulties,
     complexity,
     youtubeUrl,
     youtubeOffsetMs,

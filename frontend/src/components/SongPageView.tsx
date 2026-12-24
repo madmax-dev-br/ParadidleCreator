@@ -23,6 +23,7 @@ import {
   addSongComment,
   CommunitySongMeta,
   deleteSongComment,
+  DIFFICULTY_BADGE_CLASS,
   extractFunctionError,
   getMySongRating,
   listSongComments,
@@ -399,9 +400,16 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
               <span className="px-2 py-0.5 rounded bg-[#09090b] border border-white/[0.08] text-[10px] text-zinc-300">
                 {meta.genre}
               </span>
-              <span className="px-2 py-0.5 rounded bg-[#09090b] border border-white/[0.08] text-[10px] font-mono text-zinc-300">
-                {meta.difficulty}
-              </span>
+              <div className="inline-flex flex-wrap items-center gap-1">
+                {meta.difficulties.map((d) => (
+                  <span
+                    key={d}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${DIFFICULTY_BADGE_CLASS[d]}`}
+                  >
+                    {d}
+                  </span>
+                ))}
+              </div>
               {meta.media?.songUrl && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 text-[10px] font-mono">
                   <FileAudio className="w-2.5 h-2.5" />
@@ -455,7 +463,12 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
           {activePreviewProject ? (
             <SoftStudioPlayer
               project={activePreviewProject}
-              initialDifficulty={meta.difficulty}
+              initialDifficulty={
+                meta.difficulties.includes(meta.difficulty)
+                  ? meta.difficulty
+                  : meta.difficulties[meta.difficulties.length - 1]
+              }
+              availableDifficulties={meta.difficulties}
             />
           ) : (
             <div className="h-[380px] rounded-xl bg-[#111114] border border-white/[0.08] flex items-center justify-center gap-2 text-xs text-zinc-500">

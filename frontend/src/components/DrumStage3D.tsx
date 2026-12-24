@@ -48,6 +48,7 @@ interface DrumStage3DProps {
   stemsLoading: boolean;
   playbackRate: number;
   difficulty: DifficultyName;
+  availableDifficulties?: DifficultyName[];
   onSeekStart: () => void;
   onTogglePlay: () => void;
   onStop: () => void;
@@ -159,6 +160,7 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
       stemsLoading,
       playbackRate,
       difficulty,
+      availableDifficulties = ['Easy', 'Medium', 'Hard', 'Expert'],
       onSeekStart,
       onTogglePlay,
       onStop,
@@ -1771,7 +1773,7 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
 
             {/* Difficulty Segmented Control */}
             <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 shrink-0">
-              {(['Easy', 'Medium', 'Hard', 'Expert'] as DifficultyName[]).map((d) => (
+              {availableDifficulties.map((d) => (
                 <button
                   key={d}
                   onClick={() => onChangeDifficulty(d)}

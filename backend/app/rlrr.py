@@ -671,16 +671,15 @@ def build_paradiddle_song_zip(
     drum_tracks = ["drums.ogg"] if (include_audio_stems and drums_ogg_path and drums_ogg_path.exists()) else []
     preview_name = "preview.ogg" if (include_audio_stems and preview_ogg_path and preview_ogg_path.exists()) else ""
 
-    difficulties_to_write: List[Tuple[DifficultyName, int]]
+    difficulties_to_write: List[DifficultyName]
     if include_all_difficulties:
-        difficulties_to_write = [("Easy", 1), ("Medium", 2), ("Hard", 4), ("Expert", 5)]
+        difficulties_to_write = ["Easy", "Medium", "Hard", "Expert"]
     else:
-        comp_map = {"Easy": 1, "Medium": 2, "Hard": 4, "Expert": 5}
-        difficulties_to_write = [(difficulty, comp_map.get(difficulty, metadata.complexity))]
+        difficulties_to_write = [difficulty]
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for diff_name, comp in difficulties_to_write:
+        for diff_name in difficulties_to_write:
             diff_events = reduce_difficulty(events, diff_name)
             rlrr_dict = build_rlrr_dict(
                 metadata=metadata,
@@ -690,7 +689,7 @@ def build_paradiddle_song_zip(
                 drum_tracks=drum_tracks,
                 song_preview=preview_name,
                 cover_image_name="cover.png",
-                complexity_override=comp,
+                complexity_override=metadata.complexity,
             )
             zf.writestr(
                 f"{folder}/{folder}_{diff_name}.rlrr",

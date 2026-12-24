@@ -15,6 +15,7 @@ import { DrumStage3D, DrumStage3DHandle } from './DrumStage3D';
 interface SoftStudioPlayerProps {
   project: ProjectData;
   initialDifficulty?: DifficultyName;
+  availableDifficulties?: DifficultyName[];
 }
 
 const EMPTY_MUTED_LANES = new Set<CanonicalDrumId>();
@@ -43,8 +44,13 @@ function fmtClock(sec: number): string {
 export const SoftStudioPlayer: React.FC<SoftStudioPlayerProps> = ({
   project,
   initialDifficulty = 'Expert',
+  availableDifficulties,
 }) => {
   const [difficulty, setDifficulty] = useState<DifficultyName>(initialDifficulty);
+
+  useEffect(() => {
+    setDifficulty(initialDifficulty);
+  }, [project.project_id, initialDifficulty]);
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [displayTime, setDisplayTime] = useState(0);
@@ -286,6 +292,7 @@ export const SoftStudioPlayer: React.FC<SoftStudioPlayerProps> = ({
           stemsLoading={stemsLoading}
           playbackRate={playbackRate}
           difficulty={difficulty}
+          availableDifficulties={availableDifficulties}
           onSeekStart={() => seekTo(0)}
           onTogglePlay={togglePlay}
           onStop={stopPlayback}

@@ -14,6 +14,7 @@ import {
 import { User } from '../firebase/config';
 import {
   CommunitySongMeta,
+  DIFFICULTY_BADGE_CLASS,
   downloadCommunitySongZip,
   listCommunitySongs,
   SONG_GENRES,
@@ -266,19 +267,26 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                   {/* Clean Single Text Block + Metrics */}
                   <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                     <div className="space-y-1.5 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-zinc-100 truncate" title={song.title}>
-                          {song.title}
-                        </h3>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#18181c] border border-white/[0.07] text-zinc-300 shrink-0">
-                          {song.difficulty}
-                        </span>
-                      </div>
+                      <h3 className="text-sm font-semibold text-zinc-100 truncate" title={song.title}>
+                        {song.title}
+                      </h3>
 
                       <p className="text-xs text-zinc-400 truncate">
                         {song.artist}
                         {song.album ? <span className="text-zinc-600"> · {song.album}</span> : null}
                       </p>
+
+                      {/* Available Difficulty Levels */}
+                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                        {song.difficulties.map((d) => (
+                          <span
+                            key={d}
+                            className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${DIFFICULTY_BADGE_CLASS[d]}`}
+                          >
+                            {d}
+                          </span>
+                        ))}
+                      </div>
 
                       {/* Author */}
                       <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 pt-0.5">

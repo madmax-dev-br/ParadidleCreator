@@ -66,10 +66,10 @@ function reduceDifficulty(events, difficulty) {
 }
 
 function buildRlrrJson(meta, chart, difficulty, audioFiles = {}) {
-  const filtered = reduceDifficulty(chart.events || [], difficulty);
-  const lastTime = filtered.length ? filtered[filtered.length - 1].t : 0;
+  const allEvents = chart.events || [];
+  const filtered = reduceDifficulty(allEvents, difficulty);
+  const lastTime = allEvents.length ? allEvents[allEvents.length - 1].t : 0;
   const length = Number(Math.max(meta.duration || 0, lastTime + 1).toFixed(4));
-  const compMap = { Easy: 1, Medium: 2, Hard: 4, Expert: 5 };
   const songTracks = audioFiles && audioFiles.songTrack ? [audioFiles.songTrack] : [];
   const drumTracks = audioFiles && audioFiles.drumTrack ? [audioFiles.drumTrack] : [];
   const songPreview = audioFiles && audioFiles.previewTrack ? audioFiles.previewTrack : "";
@@ -86,7 +86,7 @@ function buildRlrrJson(meta, chart, difficulty, audioFiles = {}) {
         artist: meta.artist || "Unknown Artist",
         creator: meta.authorName || "Paradiddle Studio",
         length,
-        complexity: compMap[difficulty] || meta.complexity || 3
+        complexity: Math.max(1, Math.min(5, Math.round(meta.complexity || 3)))
       },
       audioFileData: {
         songTracks,

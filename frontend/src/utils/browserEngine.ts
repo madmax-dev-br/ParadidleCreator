@@ -125,9 +125,8 @@ export function buildRlrrJsonClient(
       } = false,
 ): string {
   const filtered = filterDifficultyShared(events, difficulty);
-  const lastTime = filtered.length ? filtered[filtered.length - 1].time : 0;
-  const length = Number(Math.max(metadata.length || 0, lastTime + 1).toFixed(4));
-  const compMap: Record<DifficultyName, number> = { Easy: 1, Medium: 2, Hard: 4, Expert: 5 };
+  const allLastTime = events.length ? events[events.length - 1].time : 0;
+  const length = Number(Math.max(metadata.length || 0, allLastTime + 1).toFixed(4));
 
   let songTracks: string[] = [];
   let drumTracks: string[] = [];
@@ -155,7 +154,7 @@ export function buildRlrrJsonClient(
       artist: metadata.artist || 'Unknown Artist',
       creator: metadata.creator || 'Paradiddle Studio',
       length,
-      complexity: compMap[difficulty] ?? metadata.complexity ?? 3,
+      complexity: Math.max(1, Math.min(5, Math.round(metadata.complexity || 3))),
     },
     audioFileData: {
       songTracks,

@@ -26,6 +26,7 @@ import { auth, User } from '../firebase/config';
 import {
   CommunitySongMeta,
   deleteCommunitySong,
+  DIFFICULTY_BADGE_CLASS,
   extractFunctionError,
   listMyCommunitySongs,
   loadCommunitySongFull,
@@ -562,9 +563,14 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
                           <span className="px-2 py-0.5 rounded bg-[#09090b] border border-white/[0.07] text-[10px] text-zinc-400">
                             {song.genre}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-[#09090b] border border-white/[0.07] font-mono text-[10px] text-zinc-300">
-                            {song.difficulty}
-                          </span>
+                          {song.difficulties.map((d) => (
+                            <span
+                              key={d}
+                              className={`px-1.5 py-0.5 rounded border font-mono text-[10px] ${DIFFICULTY_BADGE_CLASS[d]}`}
+                            >
+                              {d}
+                            </span>
+                          ))}
                           {song.media?.songUrl && (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 font-mono text-[10px]">
                               <FileAudio className="w-2.5 h-2.5" />

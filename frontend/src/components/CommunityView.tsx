@@ -5,9 +5,11 @@ import {
   FileAudio,
   Headphones,
   Loader2,
+  MessageSquare,
   Play,
   RefreshCw,
   Search,
+  Star,
   Trash2,
   Usb,
   Youtube,
@@ -16,36 +18,27 @@ import { User } from '../firebase/config';
 import {
   CommunitySongMeta,
   deleteCommunitySong,
+  downloadCommunitySongZip,
   extractFunctionError,
-  extractParadiddleCover,
-  incrementSongDownloads,
   listCommunitySongs,
   loadCommunitySongFull,
   SONG_GENRES,
 } from '../firebase/communityService';
-import {
-  convertAudioToParadiddleOgg,
-  ensureOggVorbisBlob,
-  isOggVorbisBlob,
-} from '../utils/oggEncoder';
-import {
-  buildMidiBytesClient,
-  buildRlrrJsonClient,
-  buildZipBytesClient,
-} from '../utils/browserEngine';
-import { DifficultyName, ProjectData } from '../types/paradiddle';
+import { ProjectData } from '../types/paradiddle';
 
 interface CommunityViewProps {
   user: User | null;
-  onOpenInStudio: (project: ProjectData, communityId?: string) => void;
+  onOpenInStudio: (project: ProjectData, communityId?: string, ownerMeta?: CommunitySongMeta) => void;
+  onOpenDetail: (song: CommunitySongMeta) => void;
   refreshToken: number;
 }
 
-type SortMode = 'recent' | 'downloads' | 'bpm';
+type SortMode = 'recent' | 'rating' | 'downloads' | 'bpm';
 
 export const CommunityView: React.FC<CommunityViewProps> = ({
   user,
   onOpenInStudio,
+  onOpenDetail,
   refreshToken,
 }) => {
   const [songs, setSongs] = useState<CommunitySongMeta[]>([]);
@@ -90,6 +83,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         );
       })
       .sort((a, b) => {
+        if (sortBy === 'rating') return b.ratingAvg - a.ratingAvg || b.ratingCount - a.ratingCount;
         if (sortBy === 'downloads') return b.downloads - a.downloads;
         if (sortBy === 'bpm') return b.bpm - a.bpm;
         return b.createdAtMs - a.createdAtMs;
@@ -99,8 +93,9 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const handleOpenCommunitySong = async (song: CommunitySongMeta) => {
     setBusyCardId(song.id);
     try {
-      const { project } = await loadCommunitySongFull(song.id);
-      onOpenInStudio(project, song.id);
+      const { project, meta } = await loadCommunitySongFull(song.id);
+      const isMine = Boolean(user && user.uid === meta.authorUid);
+      onOpenInStudio(project, song.id, isMine ? meta : undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao abrir partitura.');
     } finally {
@@ -111,140 +106,12 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const handleDownloadCommunityZip = async (song: CommunitySongMeta) => {
     setBusyCardId(song.id);
     try {
-      const { project, meta } = await loadCommunitySongFull(song.id);
-      const safeTitle = (song.title || 'Paradiddle_Song').replace(/[^\w\-]+/g, '_');
-      const enc = new TextEncoder();
-
-      // Fetch stored audio/MIDI from Firebase Storage & guarantee official Paradiddle Ogg Vorbis (.ogg + preview.ogg)
-      const extraFiles: Array<{ name: string; data: Uint8Array }> = [];
-      let bundledSongFile: string | undefined;
-      let bundledDrumsFile: string | undefined;
-      let bundledPreviewFile: string | undefined;
-
-      let fetchedPreviewBlob: Blob | null = null;
-      if (meta.media.previewUrl) {
-        try {
-          const pr = await fetch(meta.media.previewUrl);
-          if (pr.ok) fetchedPreviewBlob = await pr.blob();
-        } catch {
-          // will synthesize preview.ogg below if song exists
-        }
-      }
-
-      if (meta.media.songUrl) {
-        try {
-          const resp = await fetch(meta.media.songUrl);
-          if (resp.ok) {
-            const rawSongBlob = await resp.blob();
-            if ((await isOggVorbisBlob(rawSongBlob)) && fetchedPreviewBlob && (await isOggVorbisBlob(fetchedPreviewBlob))) {
-              bundledSongFile = 'song.ogg';
-              bundledPreviewFile = 'preview.ogg';
-              extraFiles.push({
-                name: `${safeTitle}/song.ogg`,
-                data: new Uint8Array(await rawSongBlob.arrayBuffer()),
-              });
-              extraFiles.push({
-                name: `${safeTitle}/preview.ogg`,
-                data: new Uint8Array(await fetchedPreviewBlob.arrayBuffer()),
-              });
-            } else {
-              // Convert legacy MP3 or generate missing preview.ogg into official Paradiddle Ogg Vorbis!
-              const { songOgg, previewOgg } = await convertAudioToParadiddleOgg(
-                rawSongBlob,
-                undefined,
-                fetchedPreviewBlob,
-              );
-              bundledSongFile = 'song.ogg';
-              bundledPreviewFile = 'preview.ogg';
-              extraFiles.push({
-                name: `${safeTitle}/song.ogg`,
-                data: new Uint8Array(await songOgg.arrayBuffer()),
-              });
-              extraFiles.push({
-                name: `${safeTitle}/preview.ogg`,
-                data: new Uint8Array(await previewOgg.arrayBuffer()),
-              });
-            }
-          }
-        } catch {
-          // fall back to chart-only if storage fetch fails
-        }
-      }
-      if (meta.media.drumsUrl) {
-        try {
-          const resp = await fetch(meta.media.drumsUrl);
-          if (resp.ok) {
-            const drumsOgg = await ensureOggVorbisBlob(await resp.blob());
-            bundledDrumsFile = 'drums.ogg';
-            extraFiles.push({
-              name: `${safeTitle}/drums.ogg`,
-              data: new Uint8Array(await drumsOgg.arrayBuffer()),
-            });
-          }
-        } catch {
-          // non-fatal
-        }
-      }
-
-      const coverEntry = await extractParadiddleCover(song.coverDataUrl);
-      if (coverEntry) {
-        extraFiles.push({ name: `${safeTitle}/${coverEntry.fileName}`, data: coverEntry.data });
-      }
-
-      const audioOpts = {
-        songTrack: bundledSongFile,
-        drumTrack: bundledDrumsFile,
-        previewTrack: bundledPreviewFile,
-        coverImagePath: coverEntry ? coverEntry.fileName : '',
-      };
-
-      const diffs: DifficultyName[] = ['Easy', 'Medium', 'Hard', 'Expert'];
-      const entries: Array<{ name: string; data: Uint8Array }> = diffs.map((d) => ({
-        name: `${safeTitle}/${safeTitle}_${d}.rlrr`,
-        data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, audioOpts)),
-      }));
-
-      let bundledOrigMidi = false;
-      if (meta.media.midiUrl) {
-        try {
-          const resp = await fetch(meta.media.midiUrl);
-          if (resp.ok) {
-            extraFiles.push({
-              name: `${safeTitle}/${safeTitle}_original.mid`,
-              data: new Uint8Array(await resp.arrayBuffer()),
-            });
-            bundledOrigMidi = true;
-          }
-        } catch {
-          // non-fatal
-        }
-      }
-      if (!bundledOrigMidi) {
-        entries.push({
-          name: `${safeTitle}/${safeTitle}_drums.mid`,
-          data: buildMidiBytesClient(project.metadata, project.events, project.bpm_events, 'Expert'),
-        });
-      }
-
-      entries.push(...extraFiles);
-
-      const zipBytes = buildZipBytesClient(entries);
-      const blob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${safeTitle}_Paradiddle.zip`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-
-      void incrementSongDownloads(song.id).then((res) => {
-        if (!res) return;
+      const res = await downloadCommunitySongZip(song);
+      if (res) {
         setSongs((prev) =>
           prev.map((item) => (item.id === song.id ? { ...item, downloads: res.downloads } : item)),
         );
-      });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao gerar ZIP.');
     } finally {
@@ -338,6 +205,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               className="bg-[#111114] border border-white/[0.09] rounded-md px-2.5 py-1.5 text-[11px] text-zinc-300 focus:outline-none"
             >
               <option value="recent">Mais recentes</option>
+              <option value="rating">Melhor avaliadas</option>
               <option value="downloads">Mais baixadas</option>
               <option value="bpm">Maior BPM</option>
             </select>
@@ -409,9 +277,16 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       <span className="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-medium text-zinc-200">
                         {song.genre}
                       </span>
-                      <span className="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-zinc-200">
-                        {Math.round(song.bpm)} BPM
-                      </span>
+                      <div className="flex items-center gap-1">
+                        {song.version > 1 && (
+                          <span className="px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-zinc-300">
+                            v{song.version}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-zinc-200">
+                          {Math.round(song.bpm)} BPM
+                        </span>
+                      </div>
                     </div>
 
                     {/* Hover Play Overlay */}
@@ -427,9 +302,13 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                   <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-zinc-100 truncate" title={song.title}>
+                        <button
+                          onClick={() => onOpenDetail(song)}
+                          className="text-sm font-semibold text-zinc-100 hover:underline truncate text-left"
+                          title={song.title}
+                        >
                           {song.title}
-                        </h3>
+                        </button>
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#18181c] border border-white/[0.07] text-zinc-300 shrink-0">
                           {song.difficulty}
                         </span>
@@ -444,10 +323,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                           {song.media?.songUrl && (
                             <span
                               className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                              title={song.media.drumsUrl ? 'Áudio + Stems no Storage' : 'Áudio MP3/OGG incluso'}
+                              title={song.media.drumsUrl ? 'Áudio + Stems no Storage' : 'Áudio OGG incluso'}
                             >
                               <FileAudio className="w-2.5 h-2.5" />
-                              {song.media.drumsUrl ? 'Stems' : 'Áudio'}
+                              {song.media.drumsUrl ? 'Stems' : 'OGG'}
                             </span>
                           )}
                           {song.media?.midiUrl && (
@@ -459,6 +338,32 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                           <span>{song.noteCount} notas · {song.downloads} dl</span>
                         </span>
                       </div>
+
+                      {/* Star rating + comments trigger */}
+                      <button
+                        type="button"
+                        onClick={() => onOpenDetail(song)}
+                        className="w-full flex items-center justify-between pt-1.5 text-[11px] text-zinc-400 hover:text-zinc-100 transition"
+                        title="Avaliar em estrelas, comentar e ver histórico de versões"
+                      >
+                        <span className="inline-flex items-center gap-1 font-mono">
+                          <Star
+                            className={`w-3.5 h-3.5 ${
+                              song.ratingCount > 0 ? 'text-amber-400 fill-amber-400' : 'text-zinc-600'
+                            }`}
+                          />
+                          <span className="text-zinc-200 font-semibold">
+                            {song.ratingCount > 0 ? song.ratingAvg.toFixed(1) : 'Avaliar'}
+                          </span>
+                          {song.ratingCount > 0 && (
+                            <span className="text-zinc-500">({song.ratingCount})</span>
+                          )}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-mono text-zinc-500">
+                          <MessageSquare className="w-3 h-3" />
+                          <span>{song.commentCount}</span>
+                        </span>
+                      </button>
                     </div>
 
                     {/* Action Row */}

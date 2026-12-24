@@ -7,6 +7,7 @@ import {
   orderBy,
   query,
   Timestamp,
+  where,
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { db, functions, httpsCallable, storage, User } from './config';
@@ -25,7 +26,13 @@ import {
 import {
   convertAudioToParadiddleOgg,
   ensureOggVorbisBlob,
+  isOggVorbisBlob,
 } from '../utils/oggEncoder';
+import {
+  buildMidiBytesClient,
+  buildRlrrJsonClient,
+  buildZipBytesClient,
+} from '../utils/browserEngine';
 
 export const SONG_GENRES = [
   'Rock',
@@ -76,7 +83,45 @@ export interface CommunitySongMeta {
   authorPhoto: string;
   pieceStats: Record<string, number>;
   downloads: number;
+  version: number;
+  ratingAvg: number;
+  ratingCount: number;
+  commentCount: number;
   media: CommunitySongMedia;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface SongVersionSnapshot {
+  id: string;
+  version: number;
+  changelog: string;
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  description: string;
+  coverDataUrl: string;
+  bpm: number;
+  duration: number;
+  noteCount: number;
+  difficulty: DifficultyName;
+  complexity: number;
+  youtubeUrl: string;
+  youtubeOffsetMs: number;
+  calibrationOffsetMs: number;
+  pieceStats: Record<string, number>;
+  events: DrumHit[];
+  bpmEvents: BpmPoint[];
+  createdAtMs: number;
+}
+
+export interface SongComment {
+  id: string;
+  authorUid: string;
+  authorName: string;
+  authorPhoto: string;
+  text: string;
   createdAtMs: number;
 }
 
@@ -109,6 +154,10 @@ export interface PublishSongInput {
   mediaFiles?: PublishMediaFiles;
 }
 
+export interface UpdateSongInput extends Partial<Omit<PublishSongInput, 'mediaFiles'>> {
+  changelog?: string;
+}
+
 export interface UserPublishQuota {
   songsPublished: number;
   maxSongs: number;
@@ -124,6 +173,13 @@ export interface UserPublishQuota {
 export interface RecordDownloadResult {
   counted: boolean;
   downloads: number;
+}
+
+export interface RateSongResult {
+  ok: boolean;
+  ratingAvg: number;
+  ratingCount: number;
+  userRating: number;
 }
 
 interface FirebaseFunctionsErrorShape {
@@ -154,7 +210,77 @@ function parseMediaField(raw: unknown): CommunitySongMedia {
   return out;
 }
 
-/** Extract clean PT-BR messages (including rate-limit & quota info) from Callable Functions errors */
+function decodeSongMetaDoc(id: string, d: Record<string, unknown>): CommunitySongMeta {
+  const createdTs = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
+  const updatedTs = d.updatedAt instanceof Timestamp ? d.updatedAt.toMillis() : createdTs;
+  return {
+    id,
+    title: String(d.title || 'Untitled'),
+    artist: String(d.artist || 'Unknown Artist'),
+    album: String(d.album || ''),
+    genre: String(d.genre || 'Rock'),
+    description: String(d.description || ''),
+    coverDataUrl: String(d.coverDataUrl || ''),
+    bpm: Number(d.bpm || 120),
+    duration: Number(d.duration || 0),
+    noteCount: Number(d.noteCount || 0),
+    difficulty: (d.difficulty as DifficultyName) || 'Expert',
+    complexity: Number(d.complexity || 3),
+    youtubeUrl: String(d.youtubeUrl || ''),
+    youtubeOffsetMs: Number(d.youtubeOffsetMs || 0),
+    authorUid: String(d.authorUid || ''),
+    authorName: String(d.authorName || 'Charter'),
+    authorPhoto: String(d.authorPhoto || ''),
+    pieceStats: (d.pieceStats as Record<string, number>) || {},
+    downloads: Number(d.downloads || 0),
+    version: Math.max(1, Math.round(Number(d.version || 1))),
+    ratingAvg: Number(d.ratingAvg || 0),
+    ratingCount: Number(d.ratingCount || 0),
+    commentCount: Number(d.commentCount || 0),
+    media: parseMediaField(d.media),
+    createdAtMs: createdTs,
+    updatedAtMs: updatedTs,
+  };
+}
+
+function decodeStoredEvents(rawEvents: unknown): DrumHit[] {
+  if (!Array.isArray(rawEvents)) return [];
+  const events: DrumHit[] = rawEvents.map((raw: unknown, idx: number) => {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const obj = raw as Record<string, unknown>;
+      return {
+        id: `c_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+        time: Number(obj.t ?? obj.time ?? 0),
+        instrument: String(obj.i ?? obj.instrument ?? 'snare') as CanonicalDrumId,
+        velocity: Math.max(1, Math.min(127, Math.round(Number(obj.v ?? obj.velocity ?? 100)))),
+        loc: Number(obj.l ?? obj.loc ?? 0),
+        confidence: 1.0,
+      };
+    }
+    return {
+      id: `c_${idx}`,
+      time: 0,
+      instrument: 'snare' as CanonicalDrumId,
+      velocity: 100,
+      loc: 0,
+      confidence: 1.0,
+    };
+  });
+  events.sort((a, b) => a.time - b.time);
+  return events;
+}
+
+function decodeStoredBpmEvents(rawBpms: unknown, fallbackBpm: number): BpmPoint[] {
+  if (Array.isArray(rawBpms) && rawBpms.length > 0) {
+    return rawBpms.map((b: Record<string, unknown>) => ({
+      time: Number(b.time ?? 0),
+      bpm: Number(b.bpm ?? fallbackBpm),
+    }));
+  }
+  return [{ time: 0, bpm: fallbackBpm }];
+}
+
+/** Extract clean PT-BR messages (including rate-limit, quota & moderation rejections) from Callable Functions errors */
 export function extractFunctionError(err: unknown, fallback = 'Erro ao comunicar com o servidor.'): {
   message: string;
   retryAfterSec: number;
@@ -220,7 +346,6 @@ export function compressCoverImage(file: File, maxSize = 400): Promise<string> {
         ctx.fillStyle = '#09090b';
         ctx.fillRect(0, 0, maxSize, maxSize);
         ctx.drawImage(img, sx, sy, side, side, 0, 0, maxSize, maxSize);
-        // Always JPEG (Unreal Engine 4 / Paradiddle VR supports JPEG & PNG natively, NOT WebP!)
         const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
         resolve(dataUrl);
       };
@@ -305,7 +430,7 @@ export function dataUrlToBytes(dataUrl: string): Uint8Array | null {
 
 /**
  * Convert cover dataURL into genuine PNG or JPEG bytes with matching Paradiddle-safe filename
- * (`cover.jpg` or `cover.png`). Automatically transcodes legacy WebP data URLs to PNG so
+ * (`cover.jpg` or `cover.png`). Automatically transcodes legacy WebP data URLs to JPEG so
  * Unreal Engine 4 / Paradiddle VR on Quest 3 always renders the album cover cleanly!
  */
 export async function extractParadiddleCover(
@@ -345,31 +470,22 @@ export async function listCommunitySongs(maxItems = 80): Promise<CommunitySongMe
   const snap = await getDocs(q);
   const items: CommunitySongMeta[] = [];
   snap.forEach((docSnap) => {
-    const d = docSnap.data();
-    const ts = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
-    items.push({
-      id: docSnap.id,
-      title: String(d.title || 'Untitled'),
-      artist: String(d.artist || 'Unknown Artist'),
-      album: String(d.album || ''),
-      genre: String(d.genre || 'Rock'),
-      description: String(d.description || ''),
-      coverDataUrl: String(d.coverDataUrl || ''),
-      bpm: Number(d.bpm || 120),
-      duration: Number(d.duration || 0),
-      noteCount: Number(d.noteCount || 0),
-      difficulty: (d.difficulty as DifficultyName) || 'Expert',
-      complexity: Number(d.complexity || 3),
-      youtubeUrl: String(d.youtubeUrl || ''),
-      youtubeOffsetMs: Number(d.youtubeOffsetMs || 0),
-      authorUid: String(d.authorUid || ''),
-      authorName: String(d.authorName || 'Charter'),
-      authorPhoto: String(d.authorPhoto || ''),
-      pieceStats: (d.pieceStats as Record<string, number>) || {},
-      downloads: Number(d.downloads || 0),
-      media: parseMediaField(d.media),
-      createdAtMs: ts,
-    });
+    items.push(decodeSongMetaDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
+  });
+  return items;
+}
+
+export async function listMyCommunitySongs(uid: string): Promise<CommunitySongMeta[]> {
+  const q = query(
+    collection(db, 'songs'),
+    where('authorUid', '==', uid),
+    orderBy('createdAt', 'desc'),
+    limit(50),
+  );
+  const snap = await getDocs(q);
+  const items: CommunitySongMeta[] = [];
+  snap.forEach((docSnap) => {
+    items.push(decodeSongMetaDoc(docSnap.id, docSnap.data() as Record<string, unknown>));
   });
   return items;
 }
@@ -386,76 +502,16 @@ export async function loadCommunitySongFull(
     throw new Error('Música não encontrada na comunidade.');
   }
 
-  const d = songSnap.data();
+  const meta = decodeSongMetaDoc(songSnap.id, songSnap.data() as Record<string, unknown>);
   const c = chartSnap.exists() ? chartSnap.data() : { events: [], bpmEvents: [], calibrationOffsetMs: 0 };
-  const media = parseMediaField(d.media);
 
-  const ts = d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now();
-  const meta: CommunitySongMeta = {
-    id: songSnap.id,
-    title: String(d.title || 'Untitled'),
-    artist: String(d.artist || 'Unknown Artist'),
-    album: String(d.album || ''),
-    genre: String(d.genre || 'Rock'),
-    description: String(d.description || ''),
-    coverDataUrl: String(d.coverDataUrl || ''),
-    bpm: Number(d.bpm || 120),
-    duration: Number(d.duration || 0),
-    noteCount: Number(d.noteCount || 0),
-    difficulty: (d.difficulty as DifficultyName) || 'Expert',
-    complexity: Number(d.complexity || 3),
-    youtubeUrl: String(d.youtubeUrl || ''),
-    youtubeOffsetMs: Number(d.youtubeOffsetMs || 0),
-    authorUid: String(d.authorUid || ''),
-    authorName: String(d.authorName || 'Charter'),
-    authorPhoto: String(d.authorPhoto || ''),
-    pieceStats: (d.pieceStats as Record<string, number>) || {},
-    downloads: Number(d.downloads || 0),
-    media,
-    createdAtMs: ts,
-  };
-
-  const rawEvents = Array.isArray(c.events) ? c.events : [];
-  const events: DrumHit[] = rawEvents.map((raw: unknown, idx: number) => {
-    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-      const obj = raw as Record<string, unknown>;
-      return {
-        id: `c_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-        time: Number(obj.t ?? obj.time ?? 0),
-        instrument: String(obj.i ?? obj.instrument ?? 'snare') as CanonicalDrumId,
-        velocity: Math.max(1, Math.min(127, Math.round(Number(obj.v ?? obj.velocity ?? 100)))),
-        loc: Number(obj.l ?? obj.loc ?? 0),
-        confidence: 1.0,
-      };
-    }
-    return {
-      id: `c_${idx}`,
-      time: 0,
-      instrument: 'snare' as CanonicalDrumId,
-      velocity: 100,
-      loc: 0,
-      confidence: 1.0,
-    };
-  });
-  events.sort((a, b) => a.time - b.time);
-
-  const rawBpms = Array.isArray(c.bpmEvents) ? c.bpmEvents : [];
-  const bpmEvents: BpmPoint[] =
-    rawBpms.length > 0
-      ? rawBpms.map((b: Record<string, unknown>) => ({
-          time: Number(b.time ?? 0),
-          bpm: Number(b.bpm ?? meta.bpm),
-        }))
-      : [{ time: 0, bpm: meta.bpm }];
-
-  const length = Math.max(
-    meta.duration,
-    events.length ? events[events.length - 1].time + 2 : 16,
-  );
+  const events = decodeStoredEvents(c.events);
+  const bpmEvents = decodeStoredBpmEvents(c.bpmEvents, meta.bpm);
+  const length = Math.max(meta.duration, events.length ? events[events.length - 1].time + 2 : 16);
 
   const project: ProjectData = {
     project_id: `community_${songSnap.id}`,
-    source_type: media.songUrl ? 'audio' : media.midiUrl ? 'midi' : 'rlrr',
+    source_type: meta.media.songUrl ? 'audio' : meta.media.midiUrl ? 'midi' : 'rlrr',
     metadata: {
       title: meta.title,
       artist: meta.artist,
@@ -471,13 +527,13 @@ export async function loadCommunitySongFull(
     events,
     bpm_events: bpmEvents,
     stems: {
-      song: media.songUrl || null,
-      drums: media.drumsUrl || null,
-      preview: media.previewUrl || null,
-      midi: media.midiUrl || null,
-      songFileName: media.songFileName,
-      drumsFileName: media.drumsFileName,
-      midiFileName: media.midiFileName,
+      song: meta.media.songUrl || null,
+      drums: meta.media.drumsUrl || null,
+      preview: meta.media.previewUrl || null,
+      midi: meta.media.midiUrl || null,
+      songFileName: meta.media.songFileName,
+      drumsFileName: meta.media.drumsFileName,
+      midiFileName: meta.media.midiFileName,
     },
     waveform: { drums: [], song: [], duration: length, peaks_per_second: 20 },
     options: DEFAULT_TRANSCRIPTION_OPTIONS,
@@ -488,9 +544,117 @@ export async function loadCommunitySongFull(
   return { project, meta };
 }
 
-// ---- Cloud Functions v2 Callables (rate-limited & server-validated) ----
+export async function listSongVersions(songId: string): Promise<SongVersionSnapshot[]> {
+  const q = query(
+    collection(db, 'songs', songId, 'versions'),
+    orderBy('version', 'desc'),
+    limit(50),
+  );
+  const snap = await getDocs(q);
+  const out: SongVersionSnapshot[] = [];
+  snap.forEach((docSnap) => {
+    const d = docSnap.data() as Record<string, unknown>;
+    const bpm = Number(d.bpm || 120);
+    out.push({
+      id: docSnap.id,
+      version: Math.max(1, Math.round(Number(d.version || 1))),
+      changelog: String(d.changelog || 'Atualização'),
+      title: String(d.title || 'Untitled'),
+      artist: String(d.artist || 'Unknown Artist'),
+      album: String(d.album || ''),
+      genre: String(d.genre || 'Rock'),
+      description: String(d.description || ''),
+      coverDataUrl: String(d.coverDataUrl || ''),
+      bpm,
+      duration: Number(d.duration || 0),
+      noteCount: Number(d.noteCount || 0),
+      difficulty: (d.difficulty as DifficultyName) || 'Expert',
+      complexity: Number(d.complexity || 3),
+      youtubeUrl: String(d.youtubeUrl || ''),
+      youtubeOffsetMs: Number(d.youtubeOffsetMs || 0),
+      calibrationOffsetMs: Number(d.calibrationOffsetMs || 0),
+      pieceStats: (d.pieceStats as Record<string, number>) || {},
+      events: decodeStoredEvents(d.events),
+      bpmEvents: decodeStoredBpmEvents(d.bpmEvents, bpm),
+      createdAtMs: d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now(),
+    });
+  });
+  return out;
+}
 
-const publishSongFn = httpsCallable<Record<string, unknown>, { songId: string }>(
+export function versionSnapshotToProject(
+  meta: CommunitySongMeta,
+  ver: SongVersionSnapshot,
+): ProjectData {
+  const length = Math.max(ver.duration, ver.events.length ? ver.events[ver.events.length - 1].time + 2 : 16);
+  return {
+    project_id: `community_${meta.id}_v${ver.version}`,
+    source_type: meta.media.songUrl ? 'audio' : 'rlrr',
+    metadata: {
+      title: `${ver.title} (v${ver.version})`,
+      artist: ver.artist,
+      creator: meta.authorName,
+      description: ver.description,
+      length,
+      complexity: ver.complexity,
+      bpm: ver.bpm,
+      calibration_offset_ms: ver.calibrationOffsetMs,
+      youtube_url: ver.youtubeUrl,
+      youtube_offset_ms: ver.youtubeOffsetMs,
+    },
+    events: ver.events,
+    bpm_events: ver.bpmEvents,
+    stems: {
+      song: meta.media.songUrl || null,
+      drums: meta.media.drumsUrl || null,
+      preview: meta.media.previewUrl || null,
+      midi: meta.media.midiUrl || null,
+      songFileName: meta.media.songFileName,
+      drumsFileName: meta.media.drumsFileName,
+      midiFileName: meta.media.midiFileName,
+    },
+    waveform: { drums: [], song: [], duration: length, peaks_per_second: 20 },
+    options: DEFAULT_TRANSCRIPTION_OPTIONS,
+    has_activations: false,
+    stats: ver.pieceStats,
+  };
+}
+
+export async function listSongComments(songId: string): Promise<SongComment[]> {
+  const q = query(
+    collection(db, 'songs', songId, 'comments'),
+    orderBy('createdAt', 'desc'),
+    limit(80),
+  );
+  const snap = await getDocs(q);
+  const out: SongComment[] = [];
+  snap.forEach((docSnap) => {
+    const d = docSnap.data() as Record<string, unknown>;
+    out.push({
+      id: docSnap.id,
+      authorUid: String(d.authorUid || ''),
+      authorName: String(d.authorName || 'Baterista'),
+      authorPhoto: String(d.authorPhoto || ''),
+      text: String(d.text || ''),
+      createdAtMs: d.createdAt instanceof Timestamp ? d.createdAt.toMillis() : Date.now(),
+    });
+  });
+  return out;
+}
+
+export async function getMySongRating(songId: string, uid: string): Promise<number> {
+  try {
+    const snap = await getDoc(doc(db, 'songs', songId, 'ratings', uid));
+    if (!snap.exists()) return 0;
+    return Math.max(0, Math.min(5, Math.round(Number(snap.data()?.rating || 0))));
+  } catch {
+    return 0;
+  }
+}
+
+// ---- Cloud Functions v2 Callables (rate-limited, moderated & server-validated) ----
+
+const publishSongFn = httpsCallable<Record<string, unknown>, { songId: string; version: number }>(
   functions,
   'publishSong',
 );
@@ -498,14 +662,30 @@ const finalizeSongMediaFn = httpsCallable<
   Record<string, unknown>,
   { ok: boolean; media: CommunitySongMedia }
 >(functions, 'finalizeSongMedia');
-const updateSongFn = httpsCallable<Record<string, unknown>, { ok: boolean; songId: string }>(
-  functions,
-  'updateSong',
-);
+const updateSongFn = httpsCallable<
+  Record<string, unknown>,
+  { ok: boolean; songId: string; version: number }
+>(functions, 'updateSong');
+const restoreSongVersionFn = httpsCallable<
+  { songId: string; targetVersion: number },
+  { ok: boolean; songId: string; version: number }
+>(functions, 'restoreSongVersion');
 const deleteSongFn = httpsCallable<{ songId: string }, { ok: boolean; songId: string }>(
   functions,
   'deleteSong',
 );
+const rateSongFn = httpsCallable<{ songId: string; rating: number }, RateSongResult>(
+  functions,
+  'rateSong',
+);
+const addCommentFn = httpsCallable<
+  { songId: string; text: string },
+  { ok: boolean; comment: SongComment }
+>(functions, 'addComment');
+const deleteCommentFn = httpsCallable<
+  { songId: string; commentId: string },
+  { ok: boolean; commentId: string }
+>(functions, 'deleteComment');
 const recordDownloadFn = httpsCallable<{ songId: string }, RecordDownloadResult>(
   functions,
   'recordDownload',
@@ -570,8 +750,6 @@ export async function publishCommunitySong(
     throw new Error('O arquivo MIDI excede o limite de 2 MB.');
   }
 
-  // Step 0: Convert any MP3 / WAV / M4A into official Paradiddle VR Ogg Vorbis (`song.ogg` + `preview.ogg`)
-  // BEFORE creating the Firestore doc or opening the 10-minute upload ticket!
   let readySongOgg: Blob | null = null;
   let readyPreviewOgg: Blob | null = null;
   let readyDrumsOgg: Blob | null = null;
@@ -629,7 +807,7 @@ export async function publishCommunitySong(
     Math.min(3600, Number(Math.max(input.duration || 0, lastNoteTime + 1).toFixed(2))),
   );
 
-  onProgress?.(40, 'Validando partitura e criando registro...');
+  onProgress?.(40, 'Analisando texto, capa (SafeSearch IA) e partitura...');
 
   const res = await publishSongFn({
     title: safeTitle,
@@ -652,7 +830,6 @@ export async function publishCommunitySong(
 
   const songId = res.data.songId;
 
-  // Step 2: Upload official Paradiddle VR Ogg Vorbis (`song.ogg`, `preview.ogg`, `drums.ogg`) + `original.mid`
   if (hasAnyMedia) {
     const tasks: Array<{
       slot: 'song' | 'drums' | 'preview' | 'midi';
@@ -711,9 +888,10 @@ export async function publishCommunitySong(
 
 export async function updateCommunitySong(
   songId: string,
-  updates: Partial<PublishSongInput>,
-): Promise<void> {
+  updates: UpdateSongInput,
+): Promise<{ version: number }> {
   const payload: Record<string, unknown> = { songId };
+  if (updates.changelog !== undefined) payload.changelog = updates.changelog.trim().slice(0, 240);
   if (updates.title !== undefined) payload.title = updates.title.trim().slice(0, 120);
   if (updates.artist !== undefined) payload.artist = updates.artist.trim().slice(0, 120);
   if (updates.album !== undefined) payload.album = updates.album.trim().slice(0, 120);
@@ -738,11 +916,34 @@ export async function updateCommunitySong(
   if (updates.bpmEvents) {
     payload.bpmEvents = updates.bpmEvents.slice(0, 400);
   }
-  await updateSongFn(payload);
+  const res = await updateSongFn(payload);
+  return { version: res.data.version };
+}
+
+export async function restoreCommunitySongVersion(
+  songId: string,
+  targetVersion: number,
+): Promise<{ version: number }> {
+  const res = await restoreSongVersionFn({ songId, targetVersion });
+  return { version: res.data.version };
 }
 
 export async function deleteCommunitySong(songId: string): Promise<void> {
   await deleteSongFn({ songId });
+}
+
+export async function rateCommunitySong(songId: string, rating: number): Promise<RateSongResult> {
+  const res = await rateSongFn({ songId, rating });
+  return res.data;
+}
+
+export async function addSongComment(songId: string, text: string): Promise<SongComment> {
+  const res = await addCommentFn({ songId, text });
+  return res.data.comment;
+}
+
+export async function deleteSongComment(songId: string, commentId: string): Promise<void> {
+  await deleteCommentFn({ songId, commentId });
 }
 
 export async function incrementSongDownloads(songId: string): Promise<RecordDownloadResult | null> {
@@ -752,4 +953,146 @@ export async function incrementSongDownloads(songId: string): Promise<RecordDown
   } catch {
     return null;
   }
+}
+
+/**
+ * Download a full Paradiddle VR ready `.zip` bundle for any community song
+ * (guarantees 44.1 kHz stereo `song.ogg` + `preview.ogg`, optional `drums.ogg`,
+ * real `cover.jpg`/`cover.png`, `.mid`, and all 4 `.rlrr` difficulties).
+ */
+export async function downloadCommunitySongZip(
+  song: CommunitySongMeta,
+): Promise<RecordDownloadResult | null> {
+  const { project, meta } = await loadCommunitySongFull(song.id);
+  const safeTitle = (song.title || 'Paradiddle_Song').replace(/[^\w\-]+/g, '_');
+  const enc = new TextEncoder();
+
+  const extraFiles: Array<{ name: string; data: Uint8Array }> = [];
+  let bundledSongFile: string | undefined;
+  let bundledDrumsFile: string | undefined;
+  let bundledPreviewFile: string | undefined;
+
+  let fetchedPreviewBlob: Blob | null = null;
+  if (meta.media.previewUrl) {
+    try {
+      const pr = await fetch(meta.media.previewUrl);
+      if (pr.ok) fetchedPreviewBlob = await pr.blob();
+    } catch {
+      // synthesize preview.ogg below if song exists
+    }
+  }
+
+  if (meta.media.songUrl) {
+    try {
+      const resp = await fetch(meta.media.songUrl);
+      if (resp.ok) {
+        const rawSongBlob = await resp.blob();
+        if (
+          (await isOggVorbisBlob(rawSongBlob)) &&
+          fetchedPreviewBlob &&
+          (await isOggVorbisBlob(fetchedPreviewBlob))
+        ) {
+          bundledSongFile = 'song.ogg';
+          bundledPreviewFile = 'preview.ogg';
+          extraFiles.push({
+            name: `${safeTitle}/song.ogg`,
+            data: new Uint8Array(await rawSongBlob.arrayBuffer()),
+          });
+          extraFiles.push({
+            name: `${safeTitle}/preview.ogg`,
+            data: new Uint8Array(await fetchedPreviewBlob.arrayBuffer()),
+          });
+        } else {
+          const { songOgg, previewOgg } = await convertAudioToParadiddleOgg(
+            rawSongBlob,
+            undefined,
+            fetchedPreviewBlob,
+          );
+          bundledSongFile = 'song.ogg';
+          bundledPreviewFile = 'preview.ogg';
+          extraFiles.push({
+            name: `${safeTitle}/song.ogg`,
+            data: new Uint8Array(await songOgg.arrayBuffer()),
+          });
+          extraFiles.push({
+            name: `${safeTitle}/preview.ogg`,
+            data: new Uint8Array(await previewOgg.arrayBuffer()),
+          });
+        }
+      }
+    } catch {
+      // fall back to chart-only if storage fetch fails
+    }
+  }
+
+  if (meta.media.drumsUrl) {
+    try {
+      const resp = await fetch(meta.media.drumsUrl);
+      if (resp.ok) {
+        const drumsOgg = await ensureOggVorbisBlob(await resp.blob());
+        bundledDrumsFile = 'drums.ogg';
+        extraFiles.push({
+          name: `${safeTitle}/drums.ogg`,
+          data: new Uint8Array(await drumsOgg.arrayBuffer()),
+        });
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  const coverEntry = await extractParadiddleCover(song.coverDataUrl);
+  if (coverEntry) {
+    extraFiles.push({ name: `${safeTitle}/${coverEntry.fileName}`, data: coverEntry.data });
+  }
+
+  const audioOpts = {
+    songTrack: bundledSongFile,
+    drumTrack: bundledDrumsFile,
+    previewTrack: bundledPreviewFile,
+    coverImagePath: coverEntry ? coverEntry.fileName : '',
+  };
+
+  const diffs: DifficultyName[] = ['Easy', 'Medium', 'Hard', 'Expert'];
+  const entries: Array<{ name: string; data: Uint8Array }> = diffs.map((d) => ({
+    name: `${safeTitle}/${safeTitle}_${d}.rlrr`,
+    data: enc.encode(buildRlrrJsonClient(project.metadata, project.events, project.bpm_events, d, audioOpts)),
+  }));
+
+  let bundledOrigMidi = false;
+  if (meta.media.midiUrl) {
+    try {
+      const resp = await fetch(meta.media.midiUrl);
+      if (resp.ok) {
+        extraFiles.push({
+          name: `${safeTitle}/${safeTitle}_original.mid`,
+          data: new Uint8Array(await resp.arrayBuffer()),
+        });
+        bundledOrigMidi = true;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+  if (!bundledOrigMidi) {
+    entries.push({
+      name: `${safeTitle}/${safeTitle}_drums.mid`,
+      data: buildMidiBytesClient(project.metadata, project.events, project.bpm_events, 'Expert'),
+    });
+  }
+
+  entries.push(...extraFiles);
+
+  const zipBytes = buildZipBytesClient(entries);
+  const blob = new Blob([zipBytes.buffer as ArrayBuffer], { type: 'application/zip' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeTitle}_Paradiddle.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+
+  return incrementSongDownloads(song.id);
 }

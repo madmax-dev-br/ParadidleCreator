@@ -6,8 +6,10 @@ import {
   FileAudio,
   FileMusic,
   Globe,
+  History,
   ImagePlus,
   Loader2,
+  Lock,
   ShieldCheck,
   Trash2,
   X,
@@ -15,6 +17,7 @@ import {
 import { DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
 import { User } from '../firebase/config';
 import {
+  CommunitySongMeta,
   compressCoverImage,
   extractFunctionError,
   fetchUserPublishQuota,
@@ -22,6 +25,7 @@ import {
   publishCommunitySong,
   PublishMediaFiles,
   SONG_GENRES,
+  updateCommunitySong,
   UserPublishQuota,
 } from '../firebase/communityService';
 import { parseMidiClient, parseRlrrClient } from '../utils/browserEngine';
@@ -39,8 +43,12 @@ interface PublishModalProps {
   user: User | null;
   project: ProjectData;
   activeDifficulty: DifficultyName;
+  /** When provided, modal saves a NEW IMMUTABLE VERSION of this published song (audio locked!) */
+  editingSong?: CommunitySongMeta | null;
+  /** True when editing directly from Studio 3D so updated notes/bpmEvents are included in the new version */
+  includeChartOnEdit?: boolean;
   onRequireAuth: () => void;
-  onPublished: (songId: string) => void;
+  onPublished: (songId: string, newVersion?: number) => void;
 }
 
 export const PublishModal: React.FC<PublishModalProps> = ({
@@ -49,9 +57,13 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   user,
   project,
   activeDifficulty,
+  editingSong = null,
+  includeChartOnEdit = true,
   onRequireAuth,
   onPublished,
 }) => {
+  const isEditing = Boolean(editingSong);
+
   const [title, setTitle] = useState(project.metadata.title);
   const [artist, setArtist] = useState(project.metadata.artist);
   const [album, setAlbum] = useState('');
@@ -63,10 +75,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [youtubeUrl, setYoutubeUrl] = useState(project.metadata.youtube_url || '');
   const [youtubeOffsetMs, setYoutubeOffsetMs] = useState(project.metadata.youtube_offset_ms || 0);
   const [coverDataUrl, setCoverDataUrl] = useState<string>('');
+  const [changelog, setChangelog] = useState<string>('');
   const [customEvents, setCustomEvents] = useState<DrumHit[] | null>(null);
   const [customChartLabel, setCustomChartLabel] = useState<string | null>(null);
 
-  // Audio / MIDI Storage attachments
+  // Audio / MIDI Storage attachments (create mode only — audio is immutable on edit!)
   const [attachedAudioFile, setAttachedAudioFile] = useState<File | null>(null);
   const [attachedMidiFile, setAttachedMidiFile] = useState<File | null>(null);
   const [includeProjectAudio, setIncludeProjectAudio] = useState(true);
@@ -76,6 +89,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [uploadProgress, setUploadProgress] = useState<{ pct: number; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [publishedId, setPublishedId] = useState<string | null>(null);
+  const [publishedVersion, setPublishedVersion] = useState<number>(1);
   const [copied, setCopied] = useState(false);
   const [quota, setQuota] = useState<UserPublishQuota | null>(null);
   const [cooldownSec, setCooldownSec] = useState<number>(0);
@@ -86,14 +100,33 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setTitle(project.metadata.title || '');
-      setArtist(project.metadata.artist || '');
-      setBpm(Math.round(project.metadata.bpm || 120));
-      setComplexity(project.metadata.complexity || 3);
-      setDifficulty(activeDifficulty);
-      setDescription(project.metadata.description || '');
-      setYoutubeUrl(project.metadata.youtube_url || '');
-      setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
+      if (editingSong) {
+        setTitle(editingSong.title || '');
+        setArtist(editingSong.artist || '');
+        setAlbum(editingSong.album || '');
+        setGenre(editingSong.genre || 'Rock');
+        setDifficulty(editingSong.difficulty || activeDifficulty);
+        setComplexity(editingSong.complexity || 3);
+        setBpm(Math.round((includeChartOnEdit ? project.metadata.bpm : editingSong.bpm) || 120));
+        setDescription(editingSong.description || '');
+        setYoutubeUrl(editingSong.youtubeUrl || '');
+        setYoutubeOffsetMs(editingSong.youtubeOffsetMs || 0);
+        setCoverDataUrl(editingSong.coverDataUrl || '');
+        setChangelog('');
+      } else {
+        setTitle(project.metadata.title || '');
+        setArtist(project.metadata.artist || '');
+        setAlbum('');
+        setGenre('Rock');
+        setBpm(Math.round(project.metadata.bpm || 120));
+        setComplexity(project.metadata.complexity || 3);
+        setDifficulty(activeDifficulty);
+        setDescription(project.metadata.description || '');
+        setYoutubeUrl(project.metadata.youtube_url || '');
+        setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
+        setCoverDataUrl('');
+        setChangelog('');
+      }
       setCustomEvents(null);
       setCustomChartLabel(null);
       setAttachedAudioFile(null);
@@ -103,8 +136,9 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setUploadProgress(null);
       setError(null);
       setPublishedId(null);
+      setPublishedVersion(1);
       setCopied(false);
-      if (user) {
+      if (user && !editingSong) {
         void fetchUserPublishQuota().then((q) => {
           if (q) {
             setQuota(q);
@@ -116,7 +150,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setCooldownSec(0);
       }
     }
-  }, [isOpen, project, activeDifficulty, user]);
+  }, [isOpen, project, activeDifficulty, user, editingSong, includeChartOnEdit]);
 
   useEffect(() => {
     if (!isOpen || cooldownSec <= 0) return;
@@ -155,7 +189,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setCustomEvents(parsed.events);
         setBpm(Math.round(parsed.metadata.bpm));
         setCustomChartLabel(`${file.name} (${parsed.events.length} notas)`);
-        setAttachedMidiFile(file);
+        if (!isEditing) setAttachedMidiFile(file);
       } else {
         const parsed = parseRlrrClient(await file.text(), file.name.replace(/\.[^.]+$/, ''));
         setCustomEvents(parsed.events);
@@ -261,15 +295,58 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setError('Informe o título e o artista da música.');
       return;
     }
-    if (!eventsToPublish.length) {
-      setError('A partitura está vazia. Crie ou importe notas antes de publicar.');
-      return;
-    }
 
     setPublishing(true);
     setError(null);
-    setUploadProgress({ pct: 4, label: 'Preparando arquivos...' });
+
     try {
+      if (editingSong) {
+        const shouldSendChart = Boolean(customEvents) || includeChartOnEdit;
+        if (shouldSendChart && !eventsToPublish.length) {
+          setError('A partitura está vazia.');
+          setPublishing(false);
+          return;
+        }
+        setUploadProgress({
+          pct: 55,
+          label: 'Validando textos, capa (SafeSearch IA) e gravando nova versão...',
+        });
+        const res = await updateCommunitySong(editingSong.id, {
+          title: title.trim(),
+          artist: artist.trim(),
+          album: album.trim(),
+          genre,
+          description: description.trim(),
+          coverDataUrl: previewCover,
+          bpm: Number(bpm) || 120,
+          duration: shouldSendChart ? project.metadata.length || editingSong.duration : editingSong.duration,
+          difficulty,
+          complexity,
+          youtubeUrl: youtubeUrl.trim(),
+          youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
+          calibrationOffsetMs: project.metadata.calibration_offset_ms || 0,
+          changelog: changelog.trim() || 'Atualização da partitura e detalhes',
+          ...(shouldSendChart
+            ? {
+                events: eventsToPublish,
+                bpmEvents: project.bpm_events,
+              }
+            : {}),
+        });
+        setUploadProgress({ pct: 100, label: `Versão v${res.version} salva!` });
+        setPublishedId(editingSong.id);
+        setPublishedVersion(res.version);
+        onPublished(editingSong.id, res.version);
+        return;
+      }
+
+      if (!eventsToPublish.length) {
+        setError('A partitura está vazia. Crie ou importe notas antes de publicar.');
+        setPublishing(false);
+        return;
+      }
+
+      setUploadProgress({ pct: 4, label: 'Preparando arquivos...' });
       const mediaFiles = await resolveMediaFilesForUpload();
       const newId = await publishCommunitySong(
         user,
@@ -294,7 +371,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         (pct, label) => setUploadProgress({ pct, label }),
       );
       setPublishedId(newId);
-      onPublished(newId);
+      setPublishedVersion(1);
+      onPublished(newId, 1);
     } catch (err) {
       const parsed = extractFunctionError(err, 'Erro ao publicar no servidor.');
       setError(parsed.message);
@@ -333,9 +411,22 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       <div className="w-full max-w-2xl bg-[#111114] border border-white/[0.1] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.07]">
           <div>
-            <h2 className="text-sm font-semibold text-zinc-100">Publicar Música na Comunidade</h2>
+            <h2 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+              {isEditing && editingSong ? (
+                <>
+                  <History className="w-4 h-4 text-[#ff4d2e]" />
+                  <span>
+                    Salvar Nova Versão (v{editingSong.version} → v{editingSong.version + 1})
+                  </span>
+                </>
+              ) : (
+                'Publicar Música na Comunidade'
+              )}
+            </h2>
             <p className="text-[11px] text-zinc-500 mt-0.5">
-              Partitura, capa e áudio/MIDI salvos no Firebase para tocar ao vivo no Studio 3D e baixar no Quest 3.
+              {isEditing
+                ? 'Apenas partitura, capa e detalhes são versionados — o áudio original (.ogg) permanece protegido.'
+                : 'Partitura, capa e áudio (.ogg) validados automaticamente e salvos no Firebase para tocar no Studio 3D e Quest 3.'}
             </p>
           </div>
           <button
@@ -353,9 +444,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               <Check className="w-6 h-6 text-emerald-400" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-zinc-100">Publicada na Comunidade!</h3>
+              <h3 className="text-base font-semibold text-zinc-100">
+                {isEditing ? `Versão v${publishedVersion} salva!` : 'Publicada na Comunidade!'}
+              </h3>
               <p className="text-xs text-zinc-400 mt-1">
-                <b>{title}</b> ({artist}) já está disponível no catálogo do Paradiddle Studio.
+                <b>{title}</b> ({artist}) — versão <span className="font-mono text-zinc-200">v{publishedVersion}</span>{' '}
+                já está disponível no catálogo do Paradiddle Studio.
               </p>
             </div>
             <div className="flex items-center gap-2 bg-[#09090b] border border-white/[0.08] rounded-lg p-2 max-w-lg mx-auto">
@@ -379,12 +473,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             <div className="flex justify-center gap-2 pt-2">
               <button
                 onClick={() => {
-                  window.location.hash = '#/community';
+                  window.location.hash = isEditing ? '#/my-songs' : '#/community';
                   onClose();
                 }}
                 className="px-4 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold"
               >
-                Ver na Comunidade
+                {isEditing ? 'Ver em Minhas Músicas' : 'Ver na Comunidade'}
               </button>
               <button
                 onClick={onClose}
@@ -411,7 +505,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   )}
                   <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex flex-col items-center justify-center gap-1 text-[11px] text-white font-medium">
                     <ImagePlus className="w-5 h-5" />
-                    <span>Subir Capa</span>
+                    <span>{isEditing ? 'Trocar Capa' : 'Subir Capa'}</span>
                   </div>
                 </label>
                 {coverDataUrl && (
@@ -530,13 +624,32 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               </div>
             </div>
 
+            {/* Changelog input (Edit Mode Only) */}
+            {isEditing && (
+              <div>
+                <label className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                  O que mudou nesta versão? (Changelog)
+                </label>
+                <input
+                  maxLength={240}
+                  value={changelog}
+                  onChange={(e) => setChangelog(e.target.value)}
+                  placeholder="Ex: Corrigi a virada dos tons no refrão e ajustei BPM"
+                  className="w-full px-2.5 py-1.5 rounded-md bg-[#09090b] border border-white/[0.12] text-xs text-zinc-100 focus:border-white/30 focus:outline-none"
+                />
+              </div>
+            )}
+
             {/* Chart / Partitura Box */}
             <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <FileMusic className="w-4 h-4 text-zinc-400 shrink-0" />
                 <div>
                   <div className="text-xs font-medium text-zinc-200">
-                    {customChartLabel || `Partitura ativa do Studio (${eventsToPublish.length} notas)`}
+                    {customChartLabel ||
+                      (isEditing && !includeChartOnEdit
+                        ? `Mantendo partitura atual (${editingSong?.noteCount ?? 0} notas)`
+                        : `Partitura ativa do Studio (${eventsToPublish.length} notas)`)}
                   </div>
                   <div className="text-[11px] text-zinc-500">
                     Salva no formato oficial Paradiddle v0.7 com geração automática de Easy/Medium/Hard/Expert.
@@ -554,88 +667,100 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               </label>
             </div>
 
-            {/* Audio & MIDI Storage Box */}
-            <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Arquivos no Firebase Storage (Áudio / MIDI)
-                </span>
-                <span className="text-[10px] font-mono text-zinc-500">MP3/OGG/WAV até 25 MB · MIDI até 2 MB</span>
+            {/* Audio & MIDI Storage Box (Locked on Edit Mode!) */}
+            {isEditing ? (
+              <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 flex items-center gap-2.5">
+                <Lock className="w-4 h-4 text-zinc-400 shrink-0" />
+                <div className="text-xs text-zinc-400">
+                  <span className="text-zinc-200 font-medium">Áudio original protegido: </span>
+                  {editingSong?.media?.songUrl
+                    ? `${editingSong.media.songFileName || 'song.ogg'} não pode ser substituído em novas versões — apenas partitura, capa e detalhes.`
+                    : 'Edições versionam apenas a partitura, capa e detalhes.'}
+                </div>
               </div>
+            ) : (
+              <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Arquivos no Firebase Storage (Áudio / MIDI)
+                  </span>
+                  <span className="text-[10px] font-mono text-zinc-500">MP3/OGG/WAV até 25 MB · MIDI até 2 MB</span>
+                </div>
 
-              {/* Audio row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.05]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileAudio className={`w-4 h-4 shrink-0 ${activeAudioSummary ? 'text-emerald-400' : 'text-zinc-500'}`} />
-                  <div className="min-w-0">
-                    <div className="text-xs text-zinc-200 truncate">
-                      {activeAudioSummary || 'Nenhum áudio anexado (apenas bateria 3D)'}
-                    </div>
-                    <div className="text-[10px] text-zinc-500">
-                      Convertido automaticamente para <span className="font-mono text-zinc-400">song.ogg + preview.ogg</span> (Ogg Vorbis 44.1 kHz oficial do Paradiddle VR).
+                {/* Audio row */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/[0.05]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileAudio className={`w-4 h-4 shrink-0 ${activeAudioSummary ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                    <div className="min-w-0">
+                      <div className="text-xs text-zinc-200 truncate">
+                        {activeAudioSummary || 'Nenhum áudio anexado (apenas bateria 3D)'}
+                      </div>
+                      <div className="text-[10px] text-zinc-500">
+                        Convertido automaticamente para <span className="font-mono text-zinc-400">song.ogg + preview.ogg</span> (Ogg Vorbis 44.1 kHz oficial do Paradiddle VR).
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {activeAudioSummary && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAttachedAudioFile(null);
-                        setIncludeProjectAudio(false);
-                      }}
-                      className="p-1.5 rounded bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300"
-                      title="Remover áudio deste envio"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <label className="px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer">
-                    <input
-                      type="file"
-                      accept=".mp3,.ogg,.wav,.m4a,audio/*"
-                      className="hidden"
-                      onChange={(e) => handleAudioAttachment(e.target.files?.[0] || null)}
-                    />
-                    {activeAudioSummary ? 'Trocar Áudio' : 'Anexar MP3/OGG'}
-                  </label>
-                </div>
-              </div>
-
-              {/* MIDI row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
-                <div className="flex items-center gap-2 min-w-0">
-                  <FileMusic className={`w-4 h-4 shrink-0 ${activeMidiSummary ? 'text-sky-400' : 'text-zinc-500'}`} />
-                  <div className="text-xs text-zinc-300 truncate">
-                    {activeMidiSummary || 'MIDI original opcional (já geramos .mid da partitura no ZIP)'}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeAudioSummary && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachedAudioFile(null);
+                          setIncludeProjectAudio(false);
+                        }}
+                        className="p-1.5 rounded bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300"
+                        title="Remover áudio deste envio"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <label className="px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer">
+                      <input
+                        type="file"
+                        accept=".mp3,.ogg,.wav,.m4a,audio/*"
+                        className="hidden"
+                        onChange={(e) => handleAudioAttachment(e.target.files?.[0] || null)}
+                      />
+                      {activeAudioSummary ? 'Trocar Áudio' : 'Anexar MP3/OGG'}
+                    </label>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {activeMidiSummary && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAttachedMidiFile(null);
-                        setIncludeProjectMidi(false);
-                      }}
-                      className="p-1.5 rounded bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300"
-                      title="Remover MIDI original"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <label className="px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer">
-                    <input
-                      type="file"
-                      accept=".mid,.midi"
-                      className="hidden"
-                      onChange={(e) => handleMidiAttachment(e.target.files?.[0] || null)}
-                    />
-                    {activeMidiSummary ? 'Trocar .mid' : 'Anexar .mid'}
-                  </label>
+
+                {/* MIDI row */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.05]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileMusic className={`w-4 h-4 shrink-0 ${activeMidiSummary ? 'text-sky-400' : 'text-zinc-500'}`} />
+                    <div className="text-xs text-zinc-300 truncate">
+                      {activeMidiSummary || 'MIDI original opcional (já geramos .mid da partitura no ZIP)'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {activeMidiSummary && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachedMidiFile(null);
+                          setIncludeProjectMidi(false);
+                        }}
+                        className="p-1.5 rounded bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300"
+                        title="Remover MIDI original"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <label className="px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer">
+                      <input
+                        type="file"
+                        accept=".mid,.midi"
+                        className="hidden"
+                        onChange={(e) => handleMidiAttachment(e.target.files?.[0] || null)}
+                      />
+                      {activeMidiSummary ? 'Trocar .mid' : 'Anexar .mid'}
+                    </label>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {/* YouTube Sync Optional */}
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_130px] gap-2.5">
@@ -666,7 +791,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
             <div>
               <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                Detalhes / Notas do Charter
+                Detalhes / Notas do Charter (sem links ou palavrões)
               </label>
               <textarea
                 rows={2}
@@ -703,14 +828,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
               <div className="flex flex-col gap-0.5">
-                <span className="text-[11px] text-zinc-400">
-                  {user
-                    ? `Publicando como ${user.displayName || user.email}`
-                    : 'Faça login para publicar'}
+                <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-400">
+                  <ShieldCheck className="w-3 h-3 text-emerald-500/80" />
+                  Moderação automática: filtro PT/EN + bloqueio de URLs + análise SafeSearch de capa
                 </span>
-                {quota && (
-                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono text-zinc-500">
-                    <ShieldCheck className="w-3 h-3 text-emerald-500/80" />
+                {quota && !isEditing && (
+                  <span className="text-[10px] font-mono text-zinc-500">
                     Cota: {quota.songsPublished}/{quota.maxSongs} músicas · {quota.hourlyRemaining}/{quota.hourlyLimit} envios/h
                   </span>
                 )}
@@ -733,14 +856,18 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : cooldownSec > 0 ? (
                     <Clock className="w-3.5 h-3.5" />
+                  ) : isEditing ? (
+                    <History className="w-3.5 h-3.5" />
                   ) : (
                     <Globe className="w-3.5 h-3.5" />
                   )}
                   {publishing
-                    ? 'Publicando...'
+                    ? 'Validando...'
                     : cooldownSec > 0
                       ? `Aguarde ${cooldownSec}s`
-                      : 'Publicar na Comunidade'}
+                      : isEditing && editingSong
+                        ? `Salvar v${editingSong.version + 1}`
+                        : 'Publicar na Comunidade'}
                 </button>
               </div>
             </div>

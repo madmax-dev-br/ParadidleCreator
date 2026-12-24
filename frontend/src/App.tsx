@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
+  FileMusic,
   Globe,
+  History,
   Laptop,
   Loader2,
+  Lock,
   LogIn,
   LogOut,
   Pause,
@@ -13,6 +16,7 @@ import {
   Square,
   Upload,
   Users,
+  X,
   Youtube,
 } from 'lucide-react';
 import {
@@ -42,7 +46,11 @@ import {
 import { drumSynth } from './audio/DrumSynthEngine';
 import { stemPlayer } from './audio/StemPlayer';
 import { auth, onAuthStateChanged, signOut, User } from './firebase/config';
-import { loadCommunitySongFull } from './firebase/communityService';
+import {
+  CommunitySongMeta,
+  downloadCommunitySongZip,
+  loadCommunitySongFull,
+} from './firebase/communityService';
 import { DrumStage3D, DrumStage3DHandle } from './components/DrumStage3D';
 import { TimelineEditor } from './components/TimelineEditor';
 import { StudioSidebar } from './components/StudioSidebar';
@@ -52,14 +60,19 @@ import { YouTubeSyncPanel } from './components/YouTubeSyncPanel';
 import { AuthModal } from './components/AuthModal';
 import { PublishModal } from './components/PublishModal';
 import { CommunityView } from './components/CommunityView';
+import { MySongsView } from './components/MySongsView';
+import { SongDetailModal } from './components/SongDetailModal';
 import { DesktopAppView } from './components/DesktopAppView';
 
-type AppRoute = 'community' | 'studio' | 'desktop';
+type AppRoute = 'community' | 'my-songs' | 'studio' | 'desktop';
 
 function parseHashRoute(): { route: AppRoute; songId: string | null } {
   const raw = window.location.hash.replace(/^#\/?/, '').trim();
   if (!raw || raw === 'community' || raw === 'comunidade') {
     return { route: 'community', songId: null };
+  }
+  if (raw === 'my-songs' || raw === 'minhas-musicas') {
+    return { route: 'my-songs', songId: null };
   }
   if (raw === 'desktop' || raw === 'quest' || raw === 'app') {
     return { route: 'desktop', songId: null };
@@ -102,6 +115,10 @@ export default function App() {
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingPublishAfterAuth, setPendingPublishAfterAuth] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [editingSong, setEditingSong] = useState<CommunitySongMeta | null>(null);
+  const [editIncludesChart, setEditIncludesChart] = useState(true);
+  const [detailSong, setDetailSong] = useState<CommunitySongMeta | null>(null);
+  const [detailInitialTab, setDetailInitialTab] = useState<'comments' | 'versions'>('comments');
   const [communityRefreshToken, setCommunityRefreshToken] = useState(0);
 
   const [project, setProject] = useState<ProjectData>(() => structuredClone(DEMO_PROJECTS[0]));
@@ -190,6 +207,9 @@ export default function App() {
   useEffect(() => {
     return onAuthStateChanged(auth, (u) => {
       setUser(u);
+      if (!u) {
+        setEditingSong(null);
+      }
       if (u && pendingPublishAfterAuth) {
         setPendingPublishAfterAuth(false);
         setAuthOpen(false);
@@ -238,11 +258,17 @@ export default function App() {
     let cancelled = false;
     setLoadingRemoteSong(true);
     loadCommunitySongFull(activeCommunitySongId)
-      .then(({ project: loaded }) => {
+      .then(({ project: loaded, meta }) => {
         if (cancelled) return;
         setProject(loaded);
         setSelectedNoteId(null);
         setLoopRange(null);
+        if (user && meta.authorUid === user.uid) {
+          setEditingSong(meta);
+          setEditIncludesChart(true);
+        } else {
+          setEditingSong(null);
+        }
         if (loaded.metadata.youtube_url) setYoutubeOpen(true);
       })
       .catch(() => {})
@@ -252,7 +278,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [route, activeCommunitySongId]);
+  }, [route, activeCommunitySongId, user]);
 
   // Auto-discover AI backend (same-origin OR local 127.0.0.1:8765 Demucs bridge) + preload acoustic kit
   useEffect(() => {
@@ -624,13 +650,25 @@ export default function App() {
     [backendOnline],
   );
 
-  const handleProjectLoaded = (loaded: ProjectData, tracks?: MidiTrackInfo[], communityId?: string) => {
+  const handleProjectLoaded = (
+    loaded: ProjectData,
+    tracks?: MidiTrackInfo[],
+    communityId?: string,
+    ownerMeta?: CommunitySongMeta | null,
+  ) => {
     stopPlayback();
     setProject(loaded);
     setMidiTracks(tracks || []);
     setSelectedNoteId(null);
     setLoopRange(null);
     setPlayScore(INITIAL_SCORE);
+    if (ownerMeta && user && ownerMeta.authorUid === user.uid) {
+      setEditingSong(ownerMeta);
+      setEditIncludesChart(true);
+    } else {
+      setEditingSong(null);
+      setEditIncludesChart(true);
+    }
     if (loaded.stems?.song || loaded.stems?.drums) {
       setMixer((m) => ({
         ...m,
@@ -649,6 +687,12 @@ export default function App() {
     navigate('studio', communityId);
   };
 
+  const handleOpenAuthPrompt = (reason?: string) => {
+    setAuthReason(reason);
+    setPendingPublishAfterAuth(false);
+    setAuthOpen(true);
+  };
+
   const handleRequestPublish = () => {
     if (!user) {
       setAuthReason('Entre com Google ou e-mail para publicar sua música na comunidade.');
@@ -656,7 +700,41 @@ export default function App() {
       setAuthOpen(true);
       return;
     }
+    if (route === 'studio' && editingSong && editingSong.authorUid === user.uid) {
+      setEditIncludesChart(true);
+    } else {
+      setEditingSong(null);
+      setEditIncludesChart(true);
+    }
     setPublishOpen(true);
+  };
+
+  const handleEditDetailsOnly = (meta: CommunitySongMeta) => {
+    if (!user) {
+      handleOpenAuthPrompt('Entre na sua conta para editar sua música.');
+      return;
+    }
+    setDetailSong(null);
+    setEditingSong(meta);
+    setEditIncludesChart(false);
+    setPublishOpen(true);
+  };
+
+  const handleOpenDetailModal = (meta: CommunitySongMeta, initialTab: 'comments' | 'versions' = 'comments') => {
+    setDetailInitialTab(initialTab);
+    setDetailSong(meta);
+  };
+
+  const handleOpenSongFromDetail = async (meta: CommunitySongMeta) => {
+    setDetailSong(null);
+    setLoadingRemoteSong(true);
+    try {
+      const { project: loaded, meta: freshMeta } = await loadCommunitySongFull(meta.id);
+      const isMine = Boolean(user && user.uid === freshMeta.authorUid);
+      handleProjectLoaded(loaded, undefined, freshMeta.id, isMine ? freshMeta : null);
+    } finally {
+      setLoadingRemoteSong(false);
+    }
   };
 
   const handleUpdateMetadata = (patch: Partial<SongMetadata>) => {
@@ -807,6 +885,7 @@ export default function App() {
             {(
               [
                 ['community', 'Comunidade', Users],
+                ['my-songs', 'Minhas Músicas', FileMusic],
                 ['studio', 'Studio 3D', Sliders],
                 ['desktop', 'App Quest 3', Laptop],
               ] as const
@@ -827,14 +906,23 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Right: Quick Publish + Account */}
+        {/* Right: Quick Publish (or Save New Version when editing own song in Studio) + Account */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={handleRequestPublish}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-[11px] font-semibold transition"
           >
-            <Globe className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Publicar</span>
+            {route === 'studio' && editingSong && user && editingSong.authorUid === user.uid ? (
+              <>
+                <History className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Salvar v{editingSong.version + 1}</span>
+              </>
+            ) : (
+              <>
+                <Globe className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Publicar</span>
+              </>
+            )}
           </button>
 
           {user ? (
@@ -881,8 +969,28 @@ export default function App() {
       {route === 'community' && (
         <CommunityView
           user={user}
-          onOpenInStudio={(proj, cid) => handleProjectLoaded(proj, undefined, cid)}
+          onOpenInStudio={(proj, cid, ownerMeta) =>
+            handleProjectLoaded(proj, undefined, cid, ownerMeta ?? null)
+          }
+          onOpenDetail={(song) => handleOpenDetailModal(song, 'comments')}
           refreshToken={communityRefreshToken}
+        />
+      )}
+
+      {/* ROUTE 1B: MY SONGS CREATOR AREA */}
+      {route === 'my-songs' && (
+        <MySongsView
+          user={user}
+          refreshToken={communityRefreshToken}
+          onRequireAuth={handleOpenAuthPrompt}
+          onEditInStudio={(proj, meta) => handleProjectLoaded(proj, undefined, meta.id, meta)}
+          onEditDetailsOnly={handleEditDetailsOnly}
+          onOpenDetail={handleOpenDetailModal}
+          onSongDeleted={(deletedId) => {
+            if (editingSong?.id === deletedId) setEditingSong(null);
+            if (detailSong?.id === deletedId) setDetailSong(null);
+            setCommunityRefreshToken((n) => n + 1);
+          }}
         />
       )}
 
@@ -896,12 +1004,28 @@ export default function App() {
           <div className="h-11 px-3.5 flex items-center justify-between gap-2 bg-[#0d0d10] border-b border-white/[0.07] shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               {loadingRemoteSong && <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 shrink-0" />}
-              <span className="text-xs font-medium text-zinc-100 truncate max-w-[180px] lg:max-w-[260px]">
+              <span className="text-xs font-medium text-zinc-100 truncate max-w-[160px] lg:max-w-[230px]">
                 {project.metadata.title}
               </span>
               <span className="text-[11px] font-mono tabular-nums text-zinc-500 shrink-0">
                 {Math.round(project.metadata.bpm)} BPM
               </span>
+              {editingSong && user && editingSong.authorUid === user.uid && (
+                <span
+                  className="hidden md:inline-flex items-center gap-1.5 pl-2 pr-1 py-0.5 rounded bg-[#18181c] border border-[#ff4d2e]/35 text-[10px] font-mono text-zinc-200 shrink-0"
+                  title="Editando sua música publicada — salve como nova versão mantendo o áudio original travado"
+                >
+                  <Lock className="w-2.5 h-2.5 text-[#ff6f55]" />
+                  <span>Editando v{editingSong.version} · áudio travado</span>
+                  <button
+                    onClick={() => setEditingSong(null)}
+                    className="p-0.5 rounded hover:bg-white/10 text-zinc-400 hover:text-white"
+                    title="Desvincular para publicar como música nova"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </span>
+              )}
               {stemsLoading && (
                 <span className="flex items-center gap-1 text-[10px] font-mono text-zinc-400">
                   <Loader2 className="w-3 h-3 animate-spin" /> áudio
@@ -1085,18 +1209,62 @@ export default function App() {
         user={user}
         project={project}
         activeDifficulty={difficulty}
+        editingSong={editingSong}
+        includeChartOnEdit={editIncludesChart}
         onRequireAuth={() => {
           setPublishOpen(false);
           setPendingPublishAfterAuth(true);
           setAuthOpen(true);
         }}
-        onPublished={() => setCommunityRefreshToken((n) => n + 1)}
+        onPublished={(songId, newVersion) => {
+          setCommunityRefreshToken((n) => n + 1);
+          if (editingSong && editingSong.id === songId && newVersion) {
+            setEditingSong((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    version: newVersion,
+                    title: project.metadata.title || prev.title,
+                    artist: project.metadata.artist || prev.artist,
+                  }
+                : null,
+            );
+          }
+        }}
+      />
+
+      <SongDetailModal
+        song={detailSong}
+        initialTab={detailInitialTab}
+        user={user}
+        onClose={() => setDetailSong(null)}
+        onRequireAuth={handleOpenAuthPrompt}
+        onOpenInStudio={(song) => void handleOpenSongFromDetail(song)}
+        onPreviewVersionInStudio={(verProj, meta) => {
+          const isMine = Boolean(user && user.uid === meta.authorUid);
+          handleProjectLoaded(verProj, undefined, meta.id, isMine ? meta : null);
+        }}
+        onDownloadZip={async (song) => {
+          const res = await downloadCommunitySongZip(song);
+          if (res) {
+            setDetailSong((prev) => (prev && prev.id === song.id ? { ...prev, downloads: res.downloads } : prev));
+            setCommunityRefreshToken((n) => n + 1);
+          }
+        }}
+        onEditSong={handleEditDetailsOnly}
+        onSongMutated={(patch) => {
+          setDetailSong((prev) => (prev && prev.id === patch.id ? { ...prev, ...patch } : prev));
+          if (editingSong && editingSong.id === patch.id) {
+            setEditingSong((prev) => (prev ? { ...prev, ...patch } : prev));
+          }
+          setCommunityRefreshToken((n) => n + 1);
+        }}
       />
 
       <ImportModal
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
-        onProjectLoaded={(p, tr) => handleProjectLoaded(p, tr)}
+        onProjectLoaded={(p, tr) => handleProjectLoaded(p, tr, undefined, null)}
         backendOnline={backendOnline}
         backendDevice={backendDevice}
       />

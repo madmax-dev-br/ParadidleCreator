@@ -12,6 +12,10 @@ import {
   tryAcquireDedupLock,
 } from './rateLimit';
 import {
+  assertCleanCommunityText,
+  moderateCoverImage,
+} from './moderation';
+import {
   validateChartPayload,
   validateSongId,
   validateSongMetadata,
@@ -49,6 +53,7 @@ const CALLABLE_OPTS = {
 
 // Quotas & Rate-Limit Policy Constants
 const MAX_SONGS_PER_USER = 50;
+const MAX_VERSIONS_PER_SONG = 50;
 const PUBLISH_COOLDOWN_MS = 30 * 1000; // 30s between publishes
 const PUBLISH_HOURLY_LIMIT = 5;
 const PUBLISH_DAILY_LIMIT = 15;
@@ -60,6 +65,15 @@ const UPDATE_COOLDOWN_MS = 10 * 1000; // 10s
 const UPDATE_HOURLY_LIMIT = 20;
 const DELETE_HOURLY_LIMIT = 20;
 const FINALIZE_MEDIA_HOURLY_LIMIT = 30;
+
+const RATE_COOLDOWN_MS = 2 * 1000; // 2s
+const RATE_HOURLY_LIMIT = 30;
+
+const COMMENT_COOLDOWN_MS = 15 * 1000; // 15s
+const COMMENT_HOURLY_LIMIT = 15;
+const COMMENT_IP_HOURLY_LIMIT = 30;
+const COMMENT_DEDUP_TTL_MS = 5 * 60 * 1000; // 5 min duplicate-comment guard
+const DELETE_COMMENT_HOURLY_LIMIT = 30;
 
 const DOWNLOAD_IP_BURST_LIMIT = 30; // per minute per IP
 const DOWNLOAD_DEDUP_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours per IP per song
@@ -157,14 +171,21 @@ function isExpectedStorageDownloadUrl(songId: string, fileName: string, url: str
   return url.startsWith(expectedPrefix);
 }
 
+function sanitizeChangelog(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const clean = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 240);
+  return clean || fallback;
+}
+
 /**
- * Publish a new community song + chart atomically with:
+ * Publish a new community song + chart + initial version `v1` atomically with:
  * - Auth verification (server-derived authorUid/name/photo)
  * - Transactional sliding-window rate limits (30s cooldown, 5/h & 15/day per account, 10/h per IP)
  * - Per-account total catalog quota (50 active songs)
- * - Duplicate rapid-submit fingerprint lock (10 min)
+ * - Bilingual PT/EN text moderation (profanity, hate speech, CSAM, URLs/links)
+ * - Google Cloud Vision SafeSearch + Label image moderation (adult, racy, violence, minor safety)
  * - Full validation of metadata, raster cover magic bytes, YouTube URL, and all <= 18,000 drum events
- * - Optional 10-minute `mediaUploadUntil` ticket authorizing direct upload of MP3/OGG/WAV/MIDI to Firebase Storage
+ * - Optional 10-minute `mediaUploadUntil` ticket authorizing direct upload of OGG/MIDI to Firebase Storage
  */
 export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
   const uid = requireAuth(request);
@@ -172,7 +193,25 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
   const payload = (request.data ?? {}) as Record<string, unknown>;
   const expectMediaUpload = Boolean(payload.expectMediaUpload);
 
-  // 1) Enforce multi-tier rate limits BEFORE heavy validation or queries
+  // 1) Deep server-side validation & text moderation BEFORE consuming rate-limit budget on typos
+  const meta = validateSongMetadata(payload);
+  assertCleanCommunityText(meta.title, 'título');
+  assertCleanCommunityText(meta.artist, 'artista');
+  assertCleanCommunityText(meta.album, 'álbum');
+  assertCleanCommunityText(meta.description, 'descrição');
+
+  const chart = validateChartPayload(
+    payload.events,
+    payload.bpmEvents,
+    payload.calibrationOffsetMs,
+    meta.bpm,
+  );
+  const duration = Math.max(
+    1,
+    Math.min(3600, Number(Math.max(meta.duration, chart.lastNoteTime + 1).toFixed(2))),
+  );
+
+  // 2) Enforce multi-tier rate limits BEFORE external Vision API calls or Firestore writes
   await enforceRateLimits(db, [
     {
       bucketId: `pub_u_1h_${uid}`,
@@ -195,7 +234,7 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     },
   ]);
 
-  // 2) Enforce total active songs quota per account
+  // 3) Enforce total active songs quota per account
   const existingCountSnap = await db
     .collection('songs')
     .where('authorUid', '==', uid)
@@ -214,20 +253,10 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     );
   }
 
-  // 3) Deep server-side validation & sanitization
-  const meta = validateSongMetadata(payload);
-  const chart = validateChartPayload(
-    payload.events,
-    payload.bpmEvents,
-    payload.calibrationOffsetMs,
-    meta.bpm,
-  );
-  const duration = Math.max(
-    1,
-    Math.min(3600, Number(Math.max(meta.duration, chart.lastNoteTime + 1).toFixed(2))),
-  );
+  // 4) Google Cloud Vision SafeSearch + Label analysis on cover image (fail-closed)
+  await moderateCoverImage(meta.coverDataUrl);
 
-  // 4) Duplicate content guard (10 min window per author + title + artist + chart fingerprint)
+  // 5) Duplicate content guard (10 min window per author + title + artist + chart fingerprint)
   const firstEvt = chart.events[0];
   const lastEvt = chart.events[chart.events.length - 1];
   const fingerprint = sha256Short(
@@ -241,15 +270,16 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     );
   }
 
-  // 5) Resolve verified author identity from Firebase Auth
+  // 6) Resolve verified author identity from Firebase Auth
   const { authorName, authorPhoto } = await resolveAuthorProfile(
     uid,
     request.auth?.token as Record<string, unknown> | undefined,
   );
 
-  // 6) Atomic batch write of catalog entry + chart subdocument
+  // 7) Atomic batch write of catalog entry + chart subdocument + initial version snapshot `v1`
   const songRef = db.collection('songs').doc();
   const chartRef = songRef.collection('chart').doc('main');
+  const v1Ref = songRef.collection('versions').doc('v1');
   const now = FieldValue.serverTimestamp();
   const mediaUploadUntil = expectMediaUpload
     ? Timestamp.fromMillis(Date.now() + MEDIA_UPLOAD_WINDOW_MS)
@@ -275,6 +305,11 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     authorPhoto,
     pieceStats: chart.pieceStats,
     downloads: 0,
+    version: 1,
+    ratingSum: 0,
+    ratingCount: 0,
+    ratingAvg: 0,
+    commentCount: 0,
     media: {},
     mediaUploadUntil,
     createdAt: now,
@@ -290,10 +325,35 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
     updatedAt: now,
   });
 
+  batch.set(v1Ref, {
+    version: 1,
+    changelog: 'Publicação inicial',
+    authorUid: uid,
+    title: meta.title,
+    artist: meta.artist,
+    album: meta.album,
+    genre: meta.genre,
+    description: meta.description,
+    coverDataUrl: meta.coverDataUrl,
+    bpm: meta.bpm,
+    duration,
+    noteCount: chart.noteCount,
+    difficulty: meta.difficulty,
+    complexity: meta.complexity,
+    youtubeUrl: meta.youtubeUrl,
+    youtubeOffsetMs: meta.youtubeOffsetMs,
+    pieceStats: chart.pieceStats,
+    events: chart.events,
+    bpmEvents: chart.bpmEvents,
+    calibrationOffsetMs: chart.calibrationOffsetMs,
+    createdAt: now,
+  });
+
   await batch.commit();
 
   return {
     songId: songRef.id,
+    version: 1,
     noteCount: chart.noteCount,
     songsPublished: currentCount + 1,
     maxSongs: MAX_SONGS_PER_USER,
@@ -302,7 +362,7 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
 });
 
 /**
- * Verifies uploaded MP3/OGG/WAV/MIDI files in Firebase Storage server-side,
+ * Verifies uploaded OGG/MP3/MIDI files in Firebase Storage server-side,
  * attaches verified URLs + byte sizes onto `songs/{songId}.media`,
  * sets immutable Cache-Control headers, and immediately seals `mediaUploadUntil`.
  */
@@ -328,6 +388,14 @@ export const finalizeSongMedia = onCall(CALLABLE_OPTS, async (request) => {
   const existing = snap.data() as Record<string, unknown>;
   if (existing.authorUid !== uid) {
     throw new HttpsError('permission-denied', 'Você só pode anexar mídia às suas próprias músicas.');
+  }
+  // Enforce immutability once finalized: media can ONLY be finalized while upload ticket is open
+  const ticket = existing.mediaUploadUntil as Timestamp | null | undefined;
+  if (!ticket || !(ticket instanceof Timestamp) || ticket.toMillis() < Date.now()) {
+    throw new HttpsError(
+      'failed-precondition',
+      'O áudio original desta música já foi finalizado e não pode mais ser alterado.',
+    );
   }
 
   const bucket = adminStorage.bucket(STORAGE_BUCKET);
@@ -424,13 +492,66 @@ export const finalizeSongMedia = onCall(CALLABLE_OPTS, async (request) => {
 });
 
 /**
- * Update an existing community song (owner only, rate-limited).
- * Preserves immutable `authorUid`, `downloads`, `media`, and `createdAt`.
+ * Versioned edit of an existing community song (owner only, rate-limited).
+ * - Audio (`media`) is STRICTLY IMMUTABLE — only chart notes & song metadata/cover can be updated.
+ * - Runs full text moderation (PT/EN profanity & links) and Cloud Vision cover check if cover changed.
+ * - Saves a complete immutable snapshot into `songs/{songId}/versions/v{nextVersion}` on every edit.
  */
 export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
   const uid = requireAuth(request);
   const payload = (request.data ?? {}) as Record<string, unknown>;
   const songId = validateSongId(payload.songId);
+
+  // Reject explicit attempts to mutate audio media in edits
+  if ('media' in payload || 'songFile' in payload || 'drumsFile' in payload || 'expectMediaUpload' in payload) {
+    throw new HttpsError(
+      'invalid-argument',
+      'Não é permitido alterar o áudio da música em edições — apenas a partitura e os detalhes podem ser versionados.',
+    );
+  }
+
+  const songRef = db.collection('songs').doc(songId);
+  const chartRef = songRef.collection('chart').doc('main');
+  const [existingSnap, existingChartSnap] = await Promise.all([songRef.get(), chartRef.get()]);
+  if (!existingSnap.exists) {
+    throw new HttpsError('not-found', 'Música não encontrada.');
+  }
+  const existing = existingSnap.data() as Record<string, unknown>;
+  if (existing.authorUid !== uid) {
+    throw new HttpsError('permission-denied', 'Você só pode editar músicas publicadas por você.');
+  }
+
+  const currentVersion = Math.max(1, Math.round(Number(existing.version || 1)));
+  if (currentVersion >= MAX_VERSIONS_PER_SONG) {
+    throw new HttpsError(
+      'resource-exhausted',
+      `Limite de ${MAX_VERSIONS_PER_SONG} versões por música atingido.`,
+    );
+  }
+
+  const changelog = sanitizeChangelog(payload.changelog, 'Atualização da partitura e detalhes');
+  const meta = validateSongMetadata({
+    ...existing,
+    ...payload,
+  });
+
+  // Run bilingual text guardrails BEFORE consuming rate-limit tokens on typos
+  assertCleanCommunityText(meta.title, 'título');
+  assertCleanCommunityText(meta.artist, 'artista');
+  assertCleanCommunityText(meta.album, 'álbum');
+  assertCleanCommunityText(meta.description, 'descrição');
+  assertCleanCommunityText(changelog, 'notas da versão');
+
+  const hasChartUpdate = Array.isArray(payload.events);
+  const existingChart = (existingChartSnap.exists ? existingChartSnap.data() : {}) as Record<string, unknown>;
+  const validatedChart = hasChartUpdate
+    ? validateChartPayload(
+        payload.events,
+        payload.bpmEvents ?? existingChart.bpmEvents,
+        payload.calibrationOffsetMs ?? existingChart.calibrationOffsetMs ?? 0,
+        meta.bpm,
+      )
+    : null;
 
   await enforceRateLimits(db, [
     {
@@ -442,85 +563,407 @@ export const updateSong = onCall(CALLABLE_OPTS, async (request) => {
     },
   ]);
 
-  const songRef = db.collection('songs').doc(songId);
-  const existingSnap = await songRef.get();
-  if (!existingSnap.exists) {
-    throw new HttpsError('not-found', 'Música não encontrada.');
-  }
-  const existing = existingSnap.data() as Record<string, unknown>;
-  if (existing.authorUid !== uid) {
-    throw new HttpsError('permission-denied', 'Você só pode editar músicas publicadas por você.');
+  // If cover image changed, inspect the new cover via Google Cloud Vision SafeSearch
+  const prevCover = String(existing.coverDataUrl || '');
+  if (meta.coverDataUrl && meta.coverDataUrl !== prevCover) {
+    await moderateCoverImage(meta.coverDataUrl);
   }
 
-  const meta = validateSongMetadata({
-    ...existing,
-    ...payload,
-  });
-
-  const hasChartUpdate = Array.isArray(payload.events);
+  const nextVersion = currentVersion + 1;
   const now = FieldValue.serverTimestamp();
   const batch = db.batch();
 
-  if (hasChartUpdate) {
-    const chart = validateChartPayload(
-      payload.events,
-      payload.bpmEvents,
-      payload.calibrationOffsetMs,
-      meta.bpm,
-    );
-    const duration = Math.max(
-      1,
-      Math.min(3600, Number(Math.max(meta.duration, chart.lastNoteTime + 1).toFixed(2))),
-    );
-    batch.update(songRef, {
-      title: meta.title,
-      artist: meta.artist,
-      album: meta.album,
-      genre: meta.genre,
-      description: meta.description,
-      coverDataUrl: meta.coverDataUrl,
-      bpm: meta.bpm,
-      duration,
-      noteCount: chart.noteCount,
-      difficulty: meta.difficulty,
-      complexity: meta.complexity,
-      youtubeUrl: meta.youtubeUrl,
-      youtubeOffsetMs: meta.youtubeOffsetMs,
-      pieceStats: chart.pieceStats,
-      updatedAt: now,
-    });
-    batch.set(songRef.collection('chart').doc('main'), {
+  // Backfill v1 snapshot lazily if this song was published before versioning existed
+  if (currentVersion === 1) {
+    const v1Ref = songRef.collection('versions').doc('v1');
+    const v1Snap = await v1Ref.get();
+    if (!v1Snap.exists) {
+      batch.set(v1Ref, {
+        version: 1,
+        changelog: 'Publicação inicial',
+        authorUid: uid,
+        title: String(existing.title || ''),
+        artist: String(existing.artist || ''),
+        album: String(existing.album || ''),
+        genre: String(existing.genre || 'Rock'),
+        description: String(existing.description || ''),
+        coverDataUrl: prevCover,
+        bpm: Number(existing.bpm || 120),
+        duration: Number(existing.duration || 10),
+        noteCount: Number(existing.noteCount || 0),
+        difficulty: String(existing.difficulty || 'Expert'),
+        complexity: Number(existing.complexity || 3),
+        youtubeUrl: String(existing.youtubeUrl || ''),
+        youtubeOffsetMs: Number(existing.youtubeOffsetMs || 0),
+        pieceStats: (existing.pieceStats as Record<string, number>) || {},
+        events: Array.isArray(existingChart.events) ? existingChart.events : [],
+        bpmEvents: Array.isArray(existingChart.bpmEvents) ? existingChart.bpmEvents : [{ time: 0, bpm: Number(existing.bpm || 120) }],
+        calibrationOffsetMs: Number(existingChart.calibrationOffsetMs || 0),
+        createdAt: existing.createdAt || now,
+      });
+    }
+  }
+
+  const finalDuration = validatedChart
+    ? Math.max(1, Math.min(3600, Number(Math.max(meta.duration, validatedChart.lastNoteTime + 1).toFixed(2))))
+    : Number(existing.duration || meta.duration);
+  const finalNoteCount = validatedChart ? validatedChart.noteCount : Number(existing.noteCount || 0);
+  const finalPieceStats = validatedChart
+    ? validatedChart.pieceStats
+    : ((existing.pieceStats as Record<string, number>) || {});
+  const finalEvents = validatedChart
+    ? validatedChart.events
+    : (Array.isArray(existingChart.events) ? existingChart.events : []);
+  const finalBpmEvents = validatedChart
+    ? validatedChart.bpmEvents
+    : (Array.isArray(existingChart.bpmEvents) ? existingChart.bpmEvents : [{ time: 0, bpm: meta.bpm }]);
+  const finalCalib = validatedChart
+    ? validatedChart.calibrationOffsetMs
+    : Number(existingChart.calibrationOffsetMs || 0);
+
+  batch.update(songRef, {
+    title: meta.title,
+    artist: meta.artist,
+    album: meta.album,
+    genre: meta.genre,
+    description: meta.description,
+    coverDataUrl: meta.coverDataUrl,
+    bpm: meta.bpm,
+    duration: finalDuration,
+    noteCount: finalNoteCount,
+    difficulty: meta.difficulty,
+    complexity: meta.complexity,
+    youtubeUrl: meta.youtubeUrl,
+    youtubeOffsetMs: meta.youtubeOffsetMs,
+    pieceStats: finalPieceStats,
+    version: nextVersion,
+    updatedAt: now,
+  });
+
+  if (validatedChart) {
+    batch.set(chartRef, {
       authorUid: uid,
       rlrrVersion: 0.7,
-      events: chart.events,
-      bpmEvents: chart.bpmEvents,
-      calibrationOffsetMs: chart.calibrationOffsetMs,
-      updatedAt: now,
-    });
-  } else {
-    batch.update(songRef, {
-      title: meta.title,
-      artist: meta.artist,
-      album: meta.album,
-      genre: meta.genre,
-      description: meta.description,
-      coverDataUrl: meta.coverDataUrl,
-      bpm: meta.bpm,
-      difficulty: meta.difficulty,
-      complexity: meta.complexity,
-      youtubeUrl: meta.youtubeUrl,
-      youtubeOffsetMs: meta.youtubeOffsetMs,
+      events: validatedChart.events,
+      bpmEvents: validatedChart.bpmEvents,
+      calibrationOffsetMs: validatedChart.calibrationOffsetMs,
       updatedAt: now,
     });
   }
 
+  batch.set(songRef.collection('versions').doc(`v${nextVersion}`), {
+    version: nextVersion,
+    changelog,
+    authorUid: uid,
+    title: meta.title,
+    artist: meta.artist,
+    album: meta.album,
+    genre: meta.genre,
+    description: meta.description,
+    coverDataUrl: meta.coverDataUrl,
+    bpm: meta.bpm,
+    duration: finalDuration,
+    noteCount: finalNoteCount,
+    difficulty: meta.difficulty,
+    complexity: meta.complexity,
+    youtubeUrl: meta.youtubeUrl,
+    youtubeOffsetMs: meta.youtubeOffsetMs,
+    pieceStats: finalPieceStats,
+    events: finalEvents,
+    bpmEvents: finalBpmEvents,
+    calibrationOffsetMs: finalCalib,
+    createdAt: now,
+  });
+
   await batch.commit();
-  return { ok: true, songId };
+  return { ok: true, songId, version: nextVersion };
 });
 
 /**
- * Delete a community song, its chart subdocument, AND all associated Firebase Storage media
- * atomically (owner only, rate-limited). Prevents orphaned audio/MIDI storage billing.
+ * Restore a previous immutable version of a song as a brand-new version `v{current + 1}`
+ * (owner only, audio `media` remains untouched).
+ */
+export const restoreSongVersion = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const songId = validateSongId(payload.songId);
+  const targetVersion = Math.round(Number(payload.targetVersion));
+  if (!Number.isFinite(targetVersion) || targetVersion < 1 || targetVersion > MAX_VERSIONS_PER_SONG) {
+    throw new HttpsError('invalid-argument', 'Número de versão inválido.');
+  }
+
+  await enforceRateLimits(db, [
+    {
+      bucketId: `upd_u_1h_${uid}`,
+      maxRequests: UPDATE_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      cooldownMs: UPDATE_COOLDOWN_MS,
+      actionLabel: 'restaurar versão',
+    },
+  ]);
+
+  const songRef = db.collection('songs').doc(songId);
+  const targetRef = songRef.collection('versions').doc(`v${targetVersion}`);
+  const [songSnap, targetSnap] = await Promise.all([songRef.get(), targetRef.get()]);
+
+  if (!songSnap.exists) {
+    throw new HttpsError('not-found', 'Música não encontrada.');
+  }
+  const existing = songSnap.data() as Record<string, unknown>;
+  if (existing.authorUid !== uid) {
+    throw new HttpsError('permission-denied', 'Você só pode restaurar versões das suas próprias músicas.');
+  }
+  if (!targetSnap.exists) {
+    throw new HttpsError('not-found', `Versão v${targetVersion} não encontrada.`);
+  }
+
+  const currentVersion = Math.max(1, Math.round(Number(existing.version || 1)));
+  if (currentVersion >= MAX_VERSIONS_PER_SONG) {
+    throw new HttpsError('resource-exhausted', `Limite de ${MAX_VERSIONS_PER_SONG} versões atingido.`);
+  }
+
+  const src = targetSnap.data() as Record<string, unknown>;
+  const nextVersion = currentVersion + 1;
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+
+  batch.update(songRef, {
+    title: src.title,
+    artist: src.artist,
+    album: src.album ?? '',
+    genre: src.genre ?? 'Rock',
+    description: src.description ?? '',
+    coverDataUrl: src.coverDataUrl ?? '',
+    bpm: Number(src.bpm || 120),
+    duration: Number(src.duration || existing.duration || 10),
+    noteCount: Number(src.noteCount || 0),
+    difficulty: src.difficulty ?? 'Expert',
+    complexity: Number(src.complexity || 3),
+    youtubeUrl: src.youtubeUrl ?? '',
+    youtubeOffsetMs: Number(src.youtubeOffsetMs || 0),
+    pieceStats: src.pieceStats ?? {},
+    version: nextVersion,
+    updatedAt: now,
+  });
+
+  batch.set(songRef.collection('chart').doc('main'), {
+    authorUid: uid,
+    rlrrVersion: 0.7,
+    events: Array.isArray(src.events) ? src.events : [],
+    bpmEvents: Array.isArray(src.bpmEvents) ? src.bpmEvents : [{ time: 0, bpm: Number(src.bpm || 120) }],
+    calibrationOffsetMs: Number(src.calibrationOffsetMs || 0),
+    updatedAt: now,
+  });
+
+  batch.set(songRef.collection('versions').doc(`v${nextVersion}`), {
+    ...src,
+    version: nextVersion,
+    changelog: `Restaurada a partir da v${targetVersion}`,
+    authorUid: uid,
+    createdAt: now,
+  });
+
+  await batch.commit();
+  return { ok: true, songId, version: nextVersion };
+});
+
+/**
+ * Rate a community song from 1 to 5 stars (AUTHENTICATED ONLY, rate-limited).
+ * One rating per user per song; updates aggregates atomically in a transaction.
+ */
+export const rateSong = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const songId = validateSongId(payload.songId);
+  const rating = Number(payload.rating);
+
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw new HttpsError('invalid-argument', 'A avaliação deve ser entre 1 e 5 estrelas.');
+  }
+
+  await enforceRateLimits(db, [
+    {
+      bucketId: `rate_u_1h_${uid}`,
+      maxRequests: RATE_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      cooldownMs: RATE_COOLDOWN_MS,
+      actionLabel: 'avaliar músicas',
+    },
+  ]);
+
+  const songRef = db.collection('songs').doc(songId);
+  const ratingRef = songRef.collection('ratings').doc(uid);
+
+  const result = await db.runTransaction(async (tx) => {
+    const [songSnap, ratingSnap] = await Promise.all([tx.get(songRef), tx.get(ratingRef)]);
+    if (!songSnap.exists) {
+      throw new HttpsError('not-found', 'Música não encontrada.');
+    }
+
+    const sData = songSnap.data() as Record<string, unknown>;
+    let ratingSum = Number(sData.ratingSum || 0);
+    let ratingCount = Number(sData.ratingCount || 0);
+
+    if (ratingSnap.exists) {
+      const prevRating = Number(ratingSnap.data()?.rating || 0);
+      ratingSum = Math.max(0, ratingSum - prevRating) + rating;
+    } else {
+      ratingCount += 1;
+      ratingSum += rating;
+    }
+
+    const ratingAvg = ratingCount > 0 ? Number((ratingSum / ratingCount).toFixed(2)) : 0;
+    const now = FieldValue.serverTimestamp();
+
+    tx.set(ratingRef, {
+      uid,
+      rating,
+      updatedAt: now,
+    });
+    tx.update(songRef, {
+      ratingSum,
+      ratingCount,
+      ratingAvg,
+    });
+
+    return { ratingAvg, ratingCount, userRating: rating };
+  });
+
+  return { ok: true, ...result };
+});
+
+/**
+ * Post a comment on a community song (AUTHENTICATED ONLY, rate-limited, PT/EN moderated, no URLs).
+ */
+export const addComment = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  const ipHash = getHashedClientIp(request.rawRequest);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const songId = validateSongId(payload.songId);
+
+  if (typeof payload.text !== 'string') {
+    throw new HttpsError('invalid-argument', 'Escreva um comentário antes de enviar.');
+  }
+  const cleanText = payload.text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
+  if (cleanText.length < 2 || cleanText.length > 500) {
+    throw new HttpsError('invalid-argument', 'O comentário deve ter entre 2 e 500 caracteres.');
+  }
+
+  // Bilingual profanity + URL blocker BEFORE consuming rate-limit budget
+  assertCleanCommunityText(cleanText, 'comentário');
+
+  await enforceRateLimits(db, [
+    {
+      bucketId: `cmt_u_1h_${uid}`,
+      maxRequests: COMMENT_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      cooldownMs: COMMENT_COOLDOWN_MS,
+      actionLabel: 'comentar',
+    },
+    {
+      bucketId: `cmt_ip_1h_${ipHash}`,
+      maxRequests: COMMENT_IP_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      actionLabel: 'comentar a partir desta rede',
+    },
+  ]);
+
+  // Duplicate spam guard (5 min window per user + song + text)
+  const dupHash = sha256Short(`${uid}|${songId}|${cleanText.toLowerCase()}`);
+  const acquired = await tryAcquireDedupLock(db, `cmt_dup_${dupHash}`, COMMENT_DEDUP_TTL_MS);
+  if (!acquired) {
+    throw new HttpsError(
+      'already-exists',
+      'Você já enviou este mesmo comentário recentemente.',
+    );
+  }
+
+  const songRef = db.collection('songs').doc(songId);
+  const songSnap = await songRef.get();
+  if (!songSnap.exists) {
+    throw new HttpsError('not-found', 'Música não encontrada.');
+  }
+
+  const { authorName, authorPhoto } = await resolveAuthorProfile(
+    uid,
+    request.auth?.token as Record<string, unknown> | undefined,
+  );
+
+  const commentRef = songRef.collection('comments').doc();
+  const now = FieldValue.serverTimestamp();
+  const batch = db.batch();
+
+  batch.set(commentRef, {
+    authorUid: uid,
+    authorName,
+    authorPhoto,
+    text: cleanText,
+    createdAt: now,
+    updatedAt: now,
+  });
+  batch.update(songRef, {
+    commentCount: FieldValue.increment(1),
+  });
+  await batch.commit();
+
+  return {
+    ok: true,
+    comment: {
+      id: commentRef.id,
+      authorUid: uid,
+      authorName,
+      authorPhoto,
+      text: cleanText,
+      createdAtMs: Date.now(),
+    },
+  };
+});
+
+/**
+ * Delete a comment (AUTHENTICATED ONLY — comment author OR song owner).
+ */
+export const deleteComment = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const songId = validateSongId(payload.songId);
+  const commentId = validateSongId(payload.commentId);
+
+  await enforceRateLimits(db, [
+    {
+      bucketId: `dcmt_u_1h_${uid}`,
+      maxRequests: DELETE_COMMENT_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      actionLabel: 'excluir comentários',
+    },
+  ]);
+
+  const songRef = db.collection('songs').doc(songId);
+  const commentRef = songRef.collection('comments').doc(commentId);
+
+  await db.runTransaction(async (tx) => {
+    const [songSnap, commentSnap] = await Promise.all([tx.get(songRef), tx.get(commentRef)]);
+    if (!commentSnap.exists) {
+      throw new HttpsError('not-found', 'Comentário não encontrado.');
+    }
+    const songAuthor = songSnap.exists ? String(songSnap.data()?.authorUid || '') : '';
+    const commentAuthor = String(commentSnap.data()?.authorUid || '');
+    if (uid !== commentAuthor && uid !== songAuthor) {
+      throw new HttpsError('permission-denied', 'Sem permissão para excluir este comentário.');
+    }
+
+    tx.delete(commentRef);
+    if (songSnap.exists) {
+      const curCount = Number(songSnap.data()?.commentCount || 0);
+      tx.update(songRef, { commentCount: Math.max(0, curCount - 1) });
+    }
+  });
+
+  return { ok: true, commentId };
+});
+
+/**
+ * Delete a community song, ALL its subcollections (`chart`, `versions`, `ratings`, `comments`),
+ * AND all associated Firebase Storage media atomically (owner only, rate-limited).
  */
 export const deleteSong = onCall(CALLABLE_OPTS, async (request) => {
   const uid = requireAuth(request);
@@ -546,12 +989,10 @@ export const deleteSong = onCall(CALLABLE_OPTS, async (request) => {
     throw new HttpsError('permission-denied', 'Você só pode excluir músicas publicadas por você.');
   }
 
-  const batch = db.batch();
-  batch.delete(songRef.collection('chart').doc('main'));
-  batch.delete(songRef);
-  await batch.commit();
+  // Recursively remove song + chart + versions + ratings + comments cleanly
+  await db.recursiveDelete(songRef);
 
-  // Remove any attached MP3/OGG/WAV/MIDI files in Cloud Storage
+  // Remove any attached OGG/MP3/MIDI files in Cloud Storage
   await adminStorage
     .bucket(STORAGE_BUCKET)
     .deleteFiles({ prefix: `songs/${songId}/`, force: true })

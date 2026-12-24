@@ -5,13 +5,15 @@ rules_version = '2';
 // ===============================================================
 //
 // Architecture: Server-Mediated Write Lockdown (Cloud Functions v2 + Admin SDK)
-//   ALL community catalog mutations (`publishSong`, `updateSong`, `deleteSong`,
-//   `recordDownload`) run exclusively through Cloud Functions v2 using the
-//   Firebase Admin SDK, which enforces transactional sliding-window rate limits,
-//   per-account 50-song quotas, IP-hashed download deduplication, and deep
-//   server-side payload/image validation. Direct client writes to `/songs`,
-//   `/songs/{songId}/chart`, and any client access to `/_rateLimits` are
-//   unconditionally denied so server guardrails can never be bypassed.
+//   ALL community catalog mutations (`publishSong`, `updateSong`, `restoreSongVersion`,
+//   `deleteSong`, `recordDownload`, `rateSong`, `addComment`, `deleteComment`) run
+//   exclusively through Cloud Functions v2 using the Firebase Admin SDK, which enforces
+//   transactional sliding-window rate limits, per-account 50-song quotas, IP-hashed
+//   download deduplication, immutable version snapshots, comment moderation, and deep
+//   server-side payload/image validation. Direct client writes to `/songs` and ALL its
+//   subcollections (`chart`, `versions`, `ratings`, `comments`), as well as any client
+//   access to `/_rateLimits`, are unconditionally denied so server guardrails can never
+//   be bypassed.
 //
 // Collection: songs
 // Document ID: {songId} (server-generated via Cloud Functions Admin SDK)
@@ -22,7 +24,8 @@ rules_version = '2';
 //   - title, artist, album, genre, description, coverDataUrl, bpm, duration,
 //     noteCount, difficulty, complexity, youtubeUrl, youtubeOffsetMs,
 //     authorUid, authorName, authorPhoto, pieceStats, downloads,
-//     createdAt, updatedAt
+//     version, ratingSum, ratingCount, ratingAvg, commentCount,
+//     media, mediaUploadUntil, createdAt, updatedAt
 //
 // Subcollection: songs/{songId}/chart
 // Document ID: {chartDocId} (canonical document: 'main', written by Admin SDK)
@@ -31,6 +34,34 @@ rules_version = '2';
 //   Client create/update/delete strictly denied (`if false`).
 // Fields (written exclusively by Admin SDK):
 //   - authorUid, rlrrVersion, events, bpmEvents, calibrationOffsetMs, updatedAt
+//
+// Subcollection: songs/{songId}/versions
+// Document ID: {versionId} (immutable snapshots: 'v1', 'v2', ..., written by Admin SDK)
+// Client Access: Public read (`allow read: if true`) explicitly required so anyone
+//   can inspect version history and preview historical versions in Studio 3D (zero PII).
+//   Client create/update/delete strictly denied (`if false`).
+// Fields (written exclusively by Admin SDK):
+//   - version, changelog, authorUid, title, artist, album, genre, description,
+//     coverDataUrl, bpm, duration, noteCount, difficulty, complexity,
+//     youtubeUrl, youtubeOffsetMs, pieceStats, events, bpmEvents,
+//     calibrationOffsetMs, createdAt
+//
+// Subcollection: songs/{songId}/ratings
+// Document ID: {ratingUid} (must equal voter's Firebase Auth UID, written by Admin SDK)
+// Client Access: Strict owner-only read (`allow read: if isOwner(ratingUid)`) so
+//   signed-in users can read their own star vote without exposing other users' votes.
+//   Aggregate `ratingAvg`/`ratingCount` are exposed on the parent `/songs/{songId}` doc.
+//   Client create/update/delete strictly denied (`if false`).
+// Fields (written exclusively by Admin SDK):
+//   - uid, rating (int 1..5), updatedAt
+//
+// Subcollection: songs/{songId}/comments
+// Document ID: {commentId} (auto-generated via Cloud Functions Admin SDK)
+// Client Access: Public read (`allow read: if true`) explicitly required so anyone
+//   browsing the catalog can read moderated public comments (zero PII).
+//   Client create/update/delete strictly denied (`if false`).
+// Fields (written exclusively by Admin SDK):
+//   - authorUid, authorName, authorPhoto, text, createdAt, updatedAt
 //
 // Collection: users
 // Document ID: {userId} (must equal request.auth.uid)
@@ -127,6 +158,33 @@ service cloud.firestore {
         allow read: if true;
 
         // 100% client write lockdown (Admin SDK only via Cloud Functions v2)
+        allow create, update, delete: if false;
+      }
+
+      // Immutable song version snapshots (`v1`, `v2`, ...; server-managed writes only)
+      match /versions/{versionId} {
+        // Public read explicitly required for version history browsing and Studio 3D preview (zero PII)
+        allow read: if true;
+
+        // 100% client write lockdown (Admin SDK only via publishSong/updateSong/restoreSongVersion)
+        allow create, update, delete: if false;
+      }
+
+      // Per-user star ratings (1..5); aggregates live on parent /songs/{songId}
+      match /ratings/{ratingUid} {
+        // Owner-only read so signed-in users can read their own vote without exposing others' votes
+        allow read: if isOwner(ratingUid);
+
+        // 100% client write lockdown (Admin SDK only via rate-limited rateSong)
+        allow create, update, delete: if false;
+      }
+
+      // Moderated public comments (server-managed writes only)
+      match /comments/{commentId} {
+        // Public read explicitly required so catalog visitors can read comments (zero PII)
+        allow read: if true;
+
+        // 100% client write lockdown (Admin SDK only via rate-limited addComment/deleteComment)
         allow create, update, delete: if false;
       }
     }

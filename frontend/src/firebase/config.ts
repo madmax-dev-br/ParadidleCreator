@@ -11,6 +11,7 @@ import {
   User,
 } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 
 export const firebaseConfig = {
   projectId: 'paradiddle-studio',
@@ -21,13 +22,17 @@ export const firebaseConfig = {
   messagingSenderId: '875669121520',
 };
 
+export const FUNCTIONS_REGION = 'southamerica-east1';
+
 export const firebaseApp = initializeApp(firebaseConfig);
 export const auth = getAuth(firebaseApp);
 export const db = getFirestore(firebaseApp);
+export const functions = getFunctions(firebaseApp, FUNCTIONS_REGION);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export {
+  httpsCallable,
   signInWithPopup,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,

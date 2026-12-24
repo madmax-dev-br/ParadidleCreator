@@ -4,62 +4,47 @@ rules_version = '2';
 // Assumed Data Model — Paradiddle Studio (Cloud Firestore Standard)
 // ===============================================================
 //
+// Architecture: Server-Mediated Write Lockdown (Cloud Functions v2 + Admin SDK)
+//   ALL community catalog mutations (`publishSong`, `updateSong`, `deleteSong`,
+//   `recordDownload`) run exclusively through Cloud Functions v2 using the
+//   Firebase Admin SDK, which enforces transactional sliding-window rate limits,
+//   per-account 50-song quotas, IP-hashed download deduplication, and deep
+//   server-side payload/image validation. Direct client writes to `/songs`,
+//   `/songs/{songId}/chart`, and any client access to `/_rateLimits` are
+//   unconditionally denied so server guardrails can never be bypassed.
+//
 // Collection: songs
-// Document ID: {songId} (auto-generated or slug, 1..128 chars)
-// Access: Public read (catalog browse, 3D Studio preview, export without sign-in).
-//         Authenticated create (owner only). Owner update (metadata) or public
-//         atomic +1 download counter increment. Owner delete.
-// Fields (strict 20-field schema, all required, no PII):
-//   - title: string (required, 1..120 chars) - Song title
-//   - artist: string (required, 1..120 chars) - Artist name
-//   - album: string (required, 0..120 chars) - Album name (may be empty)
-//   - genre: string (required, 1..40 chars) - Music genre (indexed for catalog filters)
-//   - description: string (required, 0..1000 chars) - Chart notes/description
-//   - coverDataUrl: string (required, 0..350000 chars) - Empty string, HTTPS URL, or
-//       compressed raster data URL (data:image/jpeg|jpg|webp|png;base64,...)
-//   - bpm: number [int|float] (required, 30..320) - Song tempo in BPM
-//   - duration: number [int|float] (required, 1..3600) - Duration in seconds
-//   - noteCount: int (required, 1..25000) - Total drum hit count
-//   - difficulty: string (required, enum: 'Easy' | 'Medium' | 'Hard' | 'Expert')
-//   - complexity: int (required, 1..5) - Paradiddle complexity rating
-//   - youtubeUrl: string (required, 0..240 chars) - Empty string, http(s) URL, or 11-char YT ID
-//   - youtubeOffsetMs: int (required, -30000..30000) - YouTube sync offset in ms
-//   - authorUid: string (required, immutable, 1..128 chars, == request.auth.uid on create)
-//   - authorName: string (required, 1..80 chars) - Denormalized public display name
-//   - authorPhoto: string (required, 0..500 chars) - Empty string or http(s) avatar URL
-//   - pieceStats: map (required, <= 16 entries, whitelisted drum piece keys -> int 0..25000)
-//   - downloads: int (required, == 0 on create, immutable on owner update, +1 only on public increment, <= 1000000000)
-//   - createdAt: timestamp (required, immutable, == request.time on create)
-//   - updatedAt: timestamp (required, == request.time on create and owner update)
+// Document ID: {songId} (server-generated via Cloud Functions Admin SDK)
+// Client Access: Public read (`allow read: if true`) explicitly required for
+//   unauthenticated catalog browsing, live 3D Studio preview, and downloads.
+//   Client create/update/delete strictly denied (`if false`).
+// Fields (written exclusively by Admin SDK, zero PII):
+//   - title, artist, album, genre, description, coverDataUrl, bpm, duration,
+//     noteCount, difficulty, complexity, youtubeUrl, youtubeOffsetMs,
+//     authorUid, authorName, authorPhoto, pieceStats, downloads,
+//     createdAt, updatedAt
 //
 // Subcollection: songs/{songId}/chart
-// Document ID: {chartDocId} (must be 'main' on all writes)
-// Access: Public read (live 3D Studio playback/editing and .rlrr/.zip export).
-//         Authenticated create/update by song owner (uses existsAfter/getAfter on
-//         parent song so atomic writeBatch of songs/{songId} + chart/main succeeds).
-//         Owner delete.
-// Fields (strict 6-field schema, all required):
-//   - authorUid: string (required, immutable, 1..128 chars, == request.auth.uid)
-//   - rlrrVersion: number [int|float] (required, 0.5..2.0) - Paradiddle .rlrr format version
-//   - events: list<map> (required, 1..20000 items) - Drum hit event payload
-//   - bpmEvents: list<map> (required, 1..500 items) - Tempo map events
-//   - calibrationOffsetMs: int (required, -5000..5000) - Chart timing offset in ms
-//   - updatedAt: timestamp (required, == request.time on create and update)
+// Document ID: {chartDocId} (canonical document: 'main', written by Admin SDK)
+// Client Access: Public read (`allow read: if true`) explicitly required for
+//   live 3D Studio playback/editing and `.rlrr`/`.zip` export without sign-in.
+//   Client create/update/delete strictly denied (`if false`).
+// Fields (written exclusively by Admin SDK):
+//   - authorUid, rlrrVersion, events, bpmEvents, calibrationOffsetMs, updatedAt
 //
 // Collection: users
 // Document ID: {userId} (must equal request.auth.uid)
-// Access: Strict owner-only read, create, update, and delete. No cross-user reads.
+// Client Access: Strict owner-only read, create, update, and delete.
+//   No cross-user reads or listing (prevents PII / mixed-content leaks).
 // Fields (strict 3-field schema, all required, no role/privilege fields):
-//   - displayName: string (required, 1..80 chars) - User's public studio name
-//   - photoURL: string (required, 0..500 chars) - Empty string or http(s) avatar URL
+//   - displayName: string (required, 1..80 chars) - User's display name
+//   - photoURL: string (required, 0..500 chars) - Empty string or http(s) URL
 //   - updatedAt: timestamp (required, == request.time on create and update)
 //
-// Note on Public Download Counter:
-//   Business requirements allow unauthenticated downloaders to increment `downloads`
-//   by exactly +1 without modifying any other field. Because anonymous downloaders
-//   have no auth UID, per-user deduplication documents cannot be enforced in rules;
-//   for production anti-bot hardening, pair with Firebase App Check or a rate-limited
-//   Cloud Function.
+// Collection: _rateLimits
+// Document ID: {bucketId} (server-managed sliding-window & dedup buckets with
+//   native Firestore TTL on `expiresAt`)
+// Client Access: Completely denied (`allow read, write: if false`) — Admin SDK only.
 // ===============================================================
 
 service cloud.firestore {
@@ -79,29 +64,6 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    // Check if the caller owns an existing document via its authorUid field
-    function isDocAuthor() {
-      return isAuthenticated() &&
-        'authorUid' in resource.data &&
-        resource.data.authorUid is string &&
-        resource.data.authorUid == request.auth.uid;
-    }
-
-    // Verify authorUid matches the authenticated caller on create
-    function authorUidUnchanged() {
-      return isAuthenticated() &&
-        'authorUid' in request.resource.data &&
-        request.resource.data.authorUid is string &&
-        request.resource.data.authorUid == request.auth.uid;
-    }
-
-    // Ensure authorUid cannot be altered on update
-    function authorUidNotModified() {
-      return 'authorUid' in request.resource.data &&
-        'authorUid' in resource.data &&
-        request.resource.data.authorUid == resource.data.authorUid;
-    }
-
     // Validate that incoming document contains all required fields
     function hasRequiredFields(data, fields) {
       return data.keys().hasAll(fields);
@@ -112,11 +74,6 @@ service cloud.firestore {
       return data.keys().hasOnly(fields);
     }
 
-    // Validate that specified immutable fields were not modified, added, or removed
-    function areImmutableFieldsUnchanged(fields) {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
-    }
-
     // Validate string type and inclusive length bounds
     function validStringLength(val, minLen, maxLen) {
       return val is string &&
@@ -124,7 +81,7 @@ service cloud.firestore {
         val.size() <= maxLen;
     }
 
-    // Validate optional http(s) URL (blocks javascript: and data: injection)
+    // Validate optional http(s) URL (blocks javascript: and data: XSS vectors)
     function isValidOptionalUrl(val, maxLen) {
       return val is string &&
         val.size() <= maxLen &&
@@ -135,160 +92,11 @@ service cloud.firestore {
         );
     }
 
-    // Validate optional YouTube URL or 11-character YouTube video ID
-    function isValidYoutubeUrl(val) {
-      return val is string &&
-        val.size() <= 240 &&
-        (
-          val == '' ||
-          val.matches('^https?://.*') ||
-          val.matches('^[a-zA-Z0-9_-]{11}$')
-        );
-    }
-
-    // Validate coverDataUrl using O(1) prefix slicing (safe for up to 350 KB base64;
-    // blocks SVG/HTML/javascript: XSS payloads without RE2 full-string scanning)
-    function isValidCoverDataUrl(val) {
-      return val is string &&
-        val.size() <= 350000 &&
-        (
-          val == '' ||
-          (val.size() >= 23 && (
-            val[0:23] == 'data:image/jpeg;base64,' ||
-            val[0:23] == 'data:image/webp;base64,'
-          )) ||
-          (val.size() >= 22 && (
-            val[0:22] == 'data:image/png;base64,' ||
-            val[0:22] == 'data:image/jpg;base64,'
-          )) ||
-          (val.size() >= 8 && val[0:8] == 'https://')
-        );
-    }
-
-    // Validate an individual optional stat counter inside pieceStats
-    function isValidStatCount(stats, key) {
-      return !(key in stats) ||
-        (stats[key] is int && stats[key] >= 0 && stats[key] <= 25000);
-    }
-
-    // Validate pieceStats map: bounded size, whitelisted drum keys, integer counts
-    function isValidPieceStats(stats) {
-      return stats is map &&
-        stats.size() <= 16 &&
-        stats.keys().hasOnly([
-          'kick', 'snare', 'hihat', 'hihat_open',
-          'tom1', 'tom2', 'floortom',
-          'crash15', 'crash17', 'ride17', 'ride20',
-          'total', 'toms', 'cymbals', 'crash', 'ride'
-        ]) &&
-        isValidStatCount(stats, 'kick') &&
-        isValidStatCount(stats, 'snare') &&
-        isValidStatCount(stats, 'hihat') &&
-        isValidStatCount(stats, 'hihat_open') &&
-        isValidStatCount(stats, 'tom1') &&
-        isValidStatCount(stats, 'tom2') &&
-        isValidStatCount(stats, 'floortom') &&
-        isValidStatCount(stats, 'crash15') &&
-        isValidStatCount(stats, 'crash17') &&
-        isValidStatCount(stats, 'ride17') &&
-        isValidStatCount(stats, 'ride20') &&
-        isValidStatCount(stats, 'total') &&
-        isValidStatCount(stats, 'toms') &&
-        isValidStatCount(stats, 'cymbals') &&
-        isValidStatCount(stats, 'crash') &&
-        isValidStatCount(stats, 'ride');
-    }
-
-    // Verify parent song exists after the current request/batch and belongs to caller.
-    // Using existsAfter + getAfter enables atomic writeBatch creation of
-    // songs/{songId} + songs/{songId}/chart/main while blocking orphaned charts.
-    function isParentSongOwnerAfter(songId) {
-      return isAuthenticated() &&
-        existsAfter(/databases/$(database)/documents/songs/$(songId)) &&
-        getAfter(/databases/$(database)/documents/songs/$(songId)).data.authorUid == request.auth.uid;
-    }
-
     // ===============================================================
     // Domain Validators (Invoked on BOTH create and update)
     // ===============================================================
 
-    // Full schema, type, range, and size validation for /songs/{songId}
-    function isValidSong(data) {
-      let allowedFields = [
-        'title', 'artist', 'album', 'genre', 'description',
-        'coverDataUrl', 'bpm', 'duration', 'noteCount',
-        'difficulty', 'complexity', 'youtubeUrl', 'youtubeOffsetMs',
-        'authorUid', 'authorName', 'authorPhoto', 'pieceStats',
-        'downloads', 'createdAt', 'updatedAt'
-      ];
-      return hasOnlyAllowedFields(data, allowedFields) &&
-        hasRequiredFields(data, allowedFields) &&
-        validStringLength(data.title, 1, 120) &&
-        validStringLength(data.artist, 1, 120) &&
-        validStringLength(data.album, 0, 120) &&
-        validStringLength(data.genre, 1, 40) &&
-        validStringLength(data.description, 0, 1000) &&
-        isValidCoverDataUrl(data.coverDataUrl) &&
-        (data.bpm is int || data.bpm is float) &&
-        data.bpm >= 30 && data.bpm <= 320 &&
-        (data.duration is int || data.duration is float) &&
-        data.duration >= 1 && data.duration <= 3600 &&
-        data.noteCount is int &&
-        data.noteCount >= 1 && data.noteCount <= 25000 &&
-        data.difficulty is string &&
-        data.difficulty in ['Easy', 'Medium', 'Hard', 'Expert'] &&
-        data.complexity is int &&
-        data.complexity >= 1 && data.complexity <= 5 &&
-        isValidYoutubeUrl(data.youtubeUrl) &&
-        data.youtubeOffsetMs is int &&
-        data.youtubeOffsetMs >= -30000 && data.youtubeOffsetMs <= 30000 &&
-        validStringLength(data.authorUid, 1, 128) &&
-        validStringLength(data.authorName, 1, 80) &&
-        isValidOptionalUrl(data.authorPhoto, 500) &&
-        isValidPieceStats(data.pieceStats) &&
-        data.downloads is int &&
-        data.downloads >= 0 && data.downloads <= 1000000000 &&
-        data.createdAt is timestamp &&
-        data.updatedAt is timestamp;
-    }
-
-    // Public atomic download increment: ONLY `downloads` may change, and by exact +1
-    function isValidDownloadIncrement() {
-      return isValidSong(request.resource.data) &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['downloads']) &&
-        'downloads' in resource.data &&
-        resource.data.downloads is int &&
-        request.resource.data.downloads is int &&
-        request.resource.data.downloads == resource.data.downloads + 1 &&
-        request.resource.data.downloads <= 1000000000;
-    }
-
-    // Full schema, type, range, and size validation for /songs/{songId}/chart/main
-    function isValidSongChart(data) {
-      let allowedFields = [
-        'authorUid', 'rlrrVersion', 'events',
-        'bpmEvents', 'calibrationOffsetMs', 'updatedAt'
-      ];
-      return hasOnlyAllowedFields(data, allowedFields) &&
-        hasRequiredFields(data, allowedFields) &&
-        validStringLength(data.authorUid, 1, 128) &&
-        (data.rlrrVersion is int || data.rlrrVersion is float) &&
-        data.rlrrVersion >= 0.5 && data.rlrrVersion <= 2.0 &&
-        data.events is list &&
-        data.events.size() >= 1 && data.events.size() <= 20000 &&
-        data.events[0] is map &&
-        data.events[0].size() >= 2 && data.events[0].size() <= 10 &&
-        data.bpmEvents is list &&
-        data.bpmEvents.size() >= 1 && data.bpmEvents.size() <= 500 &&
-        data.bpmEvents[0] is map &&
-        data.bpmEvents[0].size() >= 2 && data.bpmEvents[0].size() <= 5 &&
-        data.calibrationOffsetMs is int &&
-        data.calibrationOffsetMs >= -5000 && data.calibrationOffsetMs <= 5000 &&
-        data.updatedAt is timestamp &&
-        data.updatedAt == request.time;
-    }
-
-    // Full schema, type, and size validation for /users/{userId}
+    // Strict schema, type, size, URL, and timestamp validation for /users/{userId}
     function isValidUser(data) {
       let allowedFields = ['displayName', 'photoURL', 'updatedAt'];
       return hasOnlyAllowedFields(data, allowedFields) &&
@@ -303,69 +111,37 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Public community drum chart catalog metadata
+    // Public community drum chart catalog metadata (server-managed writes only)
     match /songs/{songId} {
       // Public read explicitly required so anyone can browse, preview in 3D Studio,
-      // and download charts without signing in (contains zero PII).
+      // and download charts without signing in (documents contain zero PII).
       allow read: if true;
 
-      // Authenticated authors may publish a new song with downloads == 0 and server timestamps
-      allow create: if isAuthenticated() &&
-        validStringLength(songId, 1, 128) &&
-        authorUidUnchanged() &&
-        isValidSong(request.resource.data) &&
-        request.resource.data.downloads == 0 &&
-        request.resource.data.createdAt == request.time &&
-        request.resource.data.updatedAt == request.time;
+      // 100% client write lockdown: all mutations MUST go through Cloud Functions v2
+      // (Admin SDK) to enforce rate limits, quotas, server validation, and dedup.
+      allow create, update, delete: if false;
 
-      // Path A: Owner metadata update (immutable authorUid/createdAt/downloads + full validation)
-      // Path B: Public atomic +1 download counter increment (no other fields may change)
-      allow update: if (
-        isDocAuthor() &&
-        isValidSong(request.resource.data) &&
-        areImmutableFieldsUnchanged(['authorUid', 'createdAt', 'downloads']) &&
-        authorUidNotModified() &&
-        request.resource.data.createdAt == resource.data.createdAt &&
-        request.resource.data.downloads == resource.data.downloads &&
-        request.resource.data.updatedAt == request.time
-      ) || isValidDownloadIncrement();
-
-      // Only the song author may delete the song catalog entry
-      allow delete: if isDocAuthor();
-
-      // Full .rlrr drum note payload subcollection (single canonical document: 'main')
+      // Full .rlrr drum note payload subcollection (server-managed writes only)
       match /chart/{chartDocId} {
         // Public read explicitly required for live 3D Studio playback and .rlrr/.zip export
         allow read: if true;
 
-        // Owner create of 'main' chart; uses getAfter/existsAfter so batched creation
-        // of songs/{songId} + songs/{songId}/chart/main succeeds atomically
-        allow create: if chartDocId == 'main' &&
-          isAuthenticated() &&
-          authorUidUnchanged() &&
-          isParentSongOwnerAfter(songId) &&
-          isValidSongChart(request.resource.data);
-
-        // Owner update of 'main' chart with immutable authorUid and full validation
-        allow update: if chartDocId == 'main' &&
-          isDocAuthor() &&
-          authorUidNotModified() &&
-          areImmutableFieldsUnchanged(['authorUid']) &&
-          isParentSongOwnerAfter(songId) &&
-          isValidSongChart(request.resource.data);
-
-        // Owner delete of 'main' chart (works standalone or inside batch delete with parent song)
-        allow delete: if chartDocId == 'main' &&
-          isDocAuthor();
+        // 100% client write lockdown (Admin SDK only via Cloud Functions v2)
+        allow create, update, delete: if false;
       }
     }
 
-    // User profile documents — strictly private to each user
+    // User profile documents — strictly private to the owning user
     match /users/{userId} {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId) && isValidUser(request.resource.data);
       allow update: if isOwner(userId) && isValidUser(request.resource.data);
       allow delete: if isOwner(userId);
+    }
+
+    // Server-only transactional rate-limit & download deduplication state (Admin SDK only)
+    match /_rateLimits/{bucketId} {
+      allow read, write: if false;
     }
 
     // ===============================================================

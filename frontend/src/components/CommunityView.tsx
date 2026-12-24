@@ -18,6 +18,7 @@ import {
   CommunitySongMeta,
   dataUrlToBytes,
   deleteCommunitySong,
+  extractFunctionError,
   incrementSongDownloads,
   listCommunitySongs,
   loadCommunitySongFull,
@@ -138,10 +139,12 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       a.remove();
       URL.revokeObjectURL(url);
 
-      void incrementSongDownloads(song.id);
-      setSongs((prev) =>
-        prev.map((item) => (item.id === song.id ? { ...item, downloads: item.downloads + 1 } : item)),
-      );
+      void incrementSongDownloads(song.id).then((res) => {
+        if (!res) return;
+        setSongs((prev) =>
+          prev.map((item) => (item.id === song.id ? { ...item, downloads: res.downloads } : item)),
+        );
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao gerar ZIP.');
     } finally {
@@ -160,7 +163,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
       await deleteCommunitySong(song.id);
       setSongs((prev) => prev.filter((s) => s.id !== song.id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao excluir música.');
+      setError(extractFunctionError(err, 'Erro ao excluir música.').message);
     } finally {
       setBusyCardId(null);
     }

@@ -14,3 +14,5 @@ backend/__pycache__/
 desktop/node_modules/
 desktop/dist/
 desktop/*.zip
+functions/node_modules/
+functions/lib/

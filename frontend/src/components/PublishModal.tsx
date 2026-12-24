@@ -1,20 +1,25 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   FileMusic,
   Globe,
   ImagePlus,
   Loader2,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
 import { User } from '../firebase/config';
 import {
   compressCoverImage,
+  extractFunctionError,
+  fetchUserPublishQuota,
   generateCoverDataUrl,
   publishCommunitySong,
   SONG_GENRES,
+  UserPublishQuota,
 } from '../firebase/communityService';
 import { parseMidiClient, parseRlrrClient } from '../utils/browserEngine';
 
@@ -55,6 +60,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [publishedId, setPublishedId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [quota, setQuota] = useState<UserPublishQuota | null>(null);
+  const [cooldownSec, setCooldownSec] = useState<number>(0);
 
   useEffect(() => {
     if (isOpen) {
@@ -71,8 +78,27 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setError(null);
       setPublishedId(null);
       setCopied(false);
+      if (user) {
+        void fetchUserPublishQuota().then((q) => {
+          if (q) {
+            setQuota(q);
+            setCooldownSec(q.nextPublishInSec || 0);
+          }
+        });
+      } else {
+        setQuota(null);
+        setCooldownSec(0);
+      }
     }
-  }, [isOpen, project, activeDifficulty]);
+  }, [isOpen, project, activeDifficulty, user]);
+
+  useEffect(() => {
+    if (!isOpen || cooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isOpen, cooldownSec]);
 
   if (!isOpen) return null;
 
@@ -150,7 +176,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setPublishedId(newId);
       onPublished(newId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao publicar no Firebase.');
+      const parsed = extractFunctionError(err, 'Erro ao publicar no servidor.');
+      setError(parsed.message);
+      if (parsed.retryAfterSec > 0) {
+        setCooldownSec(parsed.retryAfterSec);
+      }
     } finally {
       setPublishing(false);
     }
@@ -428,12 +458,20 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-              <span className="text-[11px] text-zinc-500">
-                {user
-                  ? `Publicando como ${user.displayName || user.email}`
-                  : 'Faça login para publicar'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+              <div className="flex flex-col gap-0.5">
+                <span className="text-[11px] text-zinc-400">
+                  {user
+                    ? `Publicando como ${user.displayName || user.email}`
+                    : 'Faça login para publicar'}
+                </span>
+                {quota && (
+                  <span className="inline-flex items-center gap-1.5 text-[10px] font-mono text-zinc-500">
+                    <ShieldCheck className="w-3 h-3 text-emerald-500/80" />
+                    Cota: {quota.songsPublished}/{quota.maxSongs} músicas · {quota.hourlyRemaining}/{quota.hourlyLimit} envios/h
+                  </span>
+                )}
+              </div>
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -444,11 +482,21 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={publishing}
+                  disabled={publishing || cooldownSec > 0}
                   className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition disabled:opacity-40"
                 >
-                  {publishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
-                  {publishing ? 'Publicando...' : 'Publicar na Comunidade'}
+                  {publishing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : cooldownSec > 0 ? (
+                    <Clock className="w-3.5 h-3.5" />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5" />
+                  )}
+                  {publishing
+                    ? 'Validando e publicando...'
+                    : cooldownSec > 0
+                      ? `Aguarde ${cooldownSec}s`
+                      : 'Publicar na Comunidade'}
                 </button>
               </div>
             </div>

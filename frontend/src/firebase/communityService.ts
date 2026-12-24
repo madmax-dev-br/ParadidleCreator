@@ -3,16 +3,12 @@ import {
   doc,
   getDoc,
   getDocs,
-  increment,
   limit,
   orderBy,
   query,
-  serverTimestamp,
   Timestamp,
-  updateDoc,
-  writeBatch,
 } from 'firebase/firestore';
-import { db, User } from './config';
+import { db, functions, httpsCallable, User } from './config';
 import {
   BpmPoint,
   CanonicalDrumId,
@@ -75,6 +71,76 @@ export interface PublishSongInput {
   calibrationOffsetMs: number;
   events: DrumHit[];
   bpmEvents: BpmPoint[];
+}
+
+export interface UserPublishQuota {
+  songsPublished: number;
+  maxSongs: number;
+  hourlyUsed: number;
+  hourlyLimit: number;
+  hourlyRemaining: number;
+  dailyUsed: number;
+  dailyLimit: number;
+  dailyRemaining: number;
+  nextPublishInSec: number;
+}
+
+export interface RecordDownloadResult {
+  counted: boolean;
+  downloads: number;
+}
+
+interface FirebaseFunctionsErrorShape {
+  code?: string;
+  message?: string;
+  details?: {
+    code?: string;
+    retryAfterSec?: number;
+  };
+}
+
+/** Extract clean PT-BR messages (including rate-limit & quota info) from Callable Functions errors */
+export function extractFunctionError(err: unknown, fallback = 'Erro ao comunicar com o servidor.'): {
+  message: string;
+  retryAfterSec: number;
+  isRateLimited: boolean;
+} {
+  const e = (err ?? {}) as FirebaseFunctionsErrorShape;
+  const code = String(e.code || '');
+  const retryAfterSec =
+    typeof e.details?.retryAfterSec === 'number' && Number.isFinite(e.details.retryAfterSec)
+      ? Math.max(0, Math.ceil(e.details.retryAfterSec))
+      : 0;
+  const isRateLimited = code === 'functions/resource-exhausted';
+
+  const rawMsg = typeof e.message === 'string' ? e.message.trim() : '';
+  // Firebase callable errors put the custom server message directly in err.message
+  if (rawMsg && !/^FirebaseError:\s*internal$/i.test(rawMsg) && rawMsg !== 'internal') {
+    return {
+      message: rawMsg.replace(/^FirebaseError:\s*/i, ''),
+      retryAfterSec,
+      isRateLimited,
+    };
+  }
+
+  if (code === 'functions/unauthenticated') {
+    return { message: 'Faça login para executar esta ação.', retryAfterSec: 0, isRateLimited: false };
+  }
+  if (code === 'functions/permission-denied') {
+    return { message: 'Sem permissão para alterar esta música.', retryAfterSec: 0, isRateLimited: false };
+  }
+  if (isRateLimited) {
+    return {
+      message: 'Muitas solicitações em sequência. Aguarde alguns instantes e tente novamente.',
+      retryAfterSec,
+      isRateLimited: true,
+    };
+  }
+  if (code === 'functions/unavailable') {
+    return { message: 'Servidor temporariamente indisponível. Tente novamente em instantes.', retryAfterSec: 0, isRateLimited: false };
+  }
+
+  return { message: fallback, retryAfterSec, isRateLimited };
 }
 
 /** Resize & square-crop uploaded album cover into a crisp lightweight WebP/JPEG data URL (< 90 KB) */
@@ -259,7 +325,7 @@ export async function loadCommunitySongFull(
     createdAtMs: ts,
   };
 
-  // Decode compact stored events [time, instrument, velocity, loc] or object form
+  // Decode compact stored events {t, i, v, l} or full objects
   const rawEvents = Array.isArray(c.events) ? c.events : [];
   const events: DrumHit[] = rawEvents.map((raw: unknown, idx: number) => {
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -325,12 +391,43 @@ export async function loadCommunitySongFull(
   return { project, meta };
 }
 
-export async function publishCommunitySong(user: User, input: PublishSongInput): Promise<string> {
+// ---- Cloud Functions v2 Callables (rate-limited & server-validated) ----
+
+const publishSongFn = httpsCallable<Record<string, unknown>, { songId: string }>(
+  functions,
+  'publishSong',
+);
+const updateSongFn = httpsCallable<Record<string, unknown>, { ok: boolean; songId: string }>(
+  functions,
+  'updateSong',
+);
+const deleteSongFn = httpsCallable<{ songId: string }, { ok: boolean; songId: string }>(
+  functions,
+  'deleteSong',
+);
+const recordDownloadFn = httpsCallable<{ songId: string }, RecordDownloadResult>(
+  functions,
+  'recordDownload',
+);
+const getUserQuotaFn = httpsCallable<Record<string, never>, UserPublishQuota>(
+  functions,
+  'getUserQuota',
+);
+
+export async function fetchUserPublishQuota(): Promise<UserPublishQuota | null> {
+  try {
+    const res = await getUserQuotaFn({});
+    return res.data;
+  } catch {
+    return null;
+  }
+}
+
+export async function publishCommunitySong(_user: User, input: PublishSongInput): Promise<string> {
   if (!input.events.length) {
     throw new Error('A partitura precisa ter pelo menos 1 nota de bateria.');
   }
 
-  // Compact event objects keep Firestore chart doc tiny (even 6,000 notes fits well under 1 MiB!)
   const cappedEvents = input.events.slice(0, 18000);
   const compactEvents = cappedEvents.map((e) => ({
     t: Number(Math.max(0, e.time).toFixed(4)),
@@ -338,11 +435,6 @@ export async function publishCommunitySong(user: User, input: PublishSongInput):
     v: Math.max(1, Math.min(127, Math.round(e.velocity))),
     l: Math.max(0, Math.round(e.loc || 0)),
   }));
-
-  const pieceStats: Record<string, number> = {};
-  for (const e of cappedEvents) {
-    pieceStats[e.instrument] = (pieceStats[e.instrument] || 0) + 1;
-  }
 
   const bpmEvents =
     input.bpmEvents.length > 0
@@ -362,13 +454,12 @@ export async function publishCommunitySong(user: User, input: PublishSongInput):
       : generateCoverDataUrl(safeTitle, safeArtist, input.bpm);
 
   const lastNoteTime = cappedEvents[cappedEvents.length - 1]?.time || 10;
-  const duration = Math.max(1, Math.min(3600, Number(Math.max(input.duration || 0, lastNoteTime + 1).toFixed(2))));
+  const duration = Math.max(
+    1,
+    Math.min(3600, Number(Math.max(input.duration || 0, lastNoteTime + 1).toFixed(2))),
+  );
 
-  const songRef = doc(collection(db, 'songs'));
-  const chartRef = doc(db, 'songs', songRef.id, 'chart', 'main');
-
-  const batch = writeBatch(db);
-  batch.set(songRef, {
+  const res = await publishSongFn({
     title: safeTitle,
     artist: safeArtist,
     album: safeAlbum,
@@ -377,44 +468,60 @@ export async function publishCommunitySong(user: User, input: PublishSongInput):
     coverDataUrl: cover,
     bpm: Number(Math.max(30, Math.min(320, input.bpm || 120)).toFixed(2)),
     duration,
-    noteCount: cappedEvents.length,
     difficulty: input.difficulty || 'Expert',
     complexity: Math.max(1, Math.min(5, Math.round(input.complexity || 3))),
     youtubeUrl: (input.youtubeUrl || '').trim().slice(0, 240),
     youtubeOffsetMs: Math.max(-30000, Math.min(30000, Math.round(input.youtubeOffsetMs || 0))),
-    authorUid: user.uid,
-    authorName: (user.displayName || user.email?.split('@')[0] || 'Baterista').slice(0, 80),
-    authorPhoto: (user.photoURL || '').slice(0, 500),
-    pieceStats,
-    downloads: 0,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
-  batch.set(chartRef, {
-    authorUid: user.uid,
-    rlrrVersion: 0.7,
+    calibrationOffsetMs: Math.max(-5000, Math.min(5000, Math.round(input.calibrationOffsetMs || 0))),
     events: compactEvents,
     bpmEvents,
-    calibrationOffsetMs: Math.max(-5000, Math.min(5000, Math.round(input.calibrationOffsetMs || 0))),
-    updatedAt: serverTimestamp(),
   });
 
-  await batch.commit();
-  return songRef.id;
+  return res.data.songId;
+}
+
+export async function updateCommunitySong(
+  songId: string,
+  updates: Partial<PublishSongInput>,
+): Promise<void> {
+  const payload: Record<string, unknown> = { songId };
+  if (updates.title !== undefined) payload.title = updates.title.trim().slice(0, 120);
+  if (updates.artist !== undefined) payload.artist = updates.artist.trim().slice(0, 120);
+  if (updates.album !== undefined) payload.album = updates.album.trim().slice(0, 120);
+  if (updates.genre !== undefined) payload.genre = updates.genre;
+  if (updates.description !== undefined) payload.description = updates.description.trim().slice(0, 1000);
+  if (updates.coverDataUrl !== undefined) payload.coverDataUrl = updates.coverDataUrl;
+  if (updates.bpm !== undefined) payload.bpm = updates.bpm;
+  if (updates.duration !== undefined) payload.duration = updates.duration;
+  if (updates.difficulty !== undefined) payload.difficulty = updates.difficulty;
+  if (updates.complexity !== undefined) payload.complexity = updates.complexity;
+  if (updates.youtubeUrl !== undefined) payload.youtubeUrl = updates.youtubeUrl.trim().slice(0, 240);
+  if (updates.youtubeOffsetMs !== undefined) payload.youtubeOffsetMs = updates.youtubeOffsetMs;
+  if (updates.calibrationOffsetMs !== undefined) payload.calibrationOffsetMs = updates.calibrationOffsetMs;
+  if (updates.events) {
+    payload.events = updates.events.slice(0, 18000).map((e) => ({
+      t: Number(Math.max(0, e.time).toFixed(4)),
+      i: e.instrument,
+      v: Math.max(1, Math.min(127, Math.round(e.velocity))),
+      l: Math.max(0, Math.round(e.loc || 0)),
+    }));
+  }
+  if (updates.bpmEvents) {
+    payload.bpmEvents = updates.bpmEvents.slice(0, 400);
+  }
+  await updateSongFn(payload);
 }
 
 export async function deleteCommunitySong(songId: string): Promise<void> {
-  const batch = writeBatch(db);
-  batch.delete(doc(db, 'songs', songId, 'chart', 'main'));
-  batch.delete(doc(db, 'songs', songId));
-  await batch.commit();
+  await deleteSongFn({ songId });
 }
 
-export async function incrementSongDownloads(songId: string): Promise<void> {
+export async function incrementSongDownloads(songId: string): Promise<RecordDownloadResult | null> {
   try {
-    await updateDoc(doc(db, 'songs', songId), { downloads: increment(1) });
+    const res = await recordDownloadFn({ songId });
+    return res.data;
   } catch {
-    // non-fatal
+    // non-fatal — download ZIP already succeeded locally
+    return null;
   }
 }

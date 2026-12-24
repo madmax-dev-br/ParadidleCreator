@@ -11,6 +11,7 @@ const { buildRlrrJson } = require("./rlrrBuilder");
 
 const FIREBASE_PROJECT = "paradiddle-studio";
 const FIRESTORE_BASE = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT}/databases/(default)/documents`;
+const RECORD_DOWNLOAD_URL = `https://southamerica-east1-${FIREBASE_PROJECT}.cloudfunctions.net/recordDownload`;
 const QUEST_REMOTE_SONGS = "/sdcard/Paradiddle/Songs";
 const STUDIO_WEB_URL = "https://madmax-dev-br.github.io/paradiddle-studio/";
 
@@ -371,6 +372,13 @@ async function installCommunitySong(songId, targetMode = "quest", pcvrDir = "") 
       targetMode === "pcvr"
         ? await installFolderToPcvr(songDir, folderName, pcvrDir)
         : await pushFolderToQuest(songDir, folderName);
+
+    // Notify rate-limited & IP-deduplicated Cloud Function download counter (non-blocking)
+    fetch(RECORD_DOWNLOAD_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: { songId } })
+    }).catch(() => {});
 
     return { ok: true, folderName, installedPath, title: meta.title };
   } finally {

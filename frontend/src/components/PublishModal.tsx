@@ -28,6 +28,7 @@ import {
   UserPublishQuota,
 } from '../firebase/communityService';
 import { ImageCropModal } from './ImageCropModal';
+import { HelpTooltip } from './HelpTooltip';
 import { parseMidiClient, parseRlrrClient } from '../utils/browserEngine';
 import {
   formatBytesCompact,
@@ -648,8 +649,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                      Dificuldade Base
+                    <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                      <span>Dificuldade Base</span>
+                      <HelpTooltip
+                        title="Dificuldade Base"
+                        text="Define o nível principal exibido no catálogo da comunidade. Ao baixar o .zip, os 4 níveis (Easy, Medium, Hard e Expert) são sempre gerados automaticamente."
+                      />
                     </label>
                     <select
                       value={difficulty}
@@ -832,8 +837,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                  Offset YT (ms)
+                <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                  <span>Offset YT (ms)</span>
+                  <HelpTooltip
+                    title="Offset do YouTube (ms)"
+                    text="Atrasa ou adianta a sincronização caso o vídeo do YouTube tenha silêncio ou introdução diferente do MP3 original."
+                  />
                 </label>
                 <input
                   type="number"

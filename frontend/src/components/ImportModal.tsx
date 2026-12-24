@@ -11,6 +11,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { HelpTooltip } from './HelpTooltip';
 import {
   JobStatus,
   MidiTrackInfo,
@@ -458,8 +459,16 @@ export const ImportModal: React.FC<ImportModalProps> = ({
 
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
-                    {backendOnline ? 'Motor de IA' : 'Rede Neural Ativa'}
+                  <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
+                    <span>{backendOnline ? 'Motor de IA' : 'Rede Neural Ativa'}</span>
+                    <HelpTooltip
+                      title="Motor de separação e transcrição"
+                      text={
+                        backendOnline
+                          ? 'Demucs FT (padrão) usa 4 modelos refinados para isolar a bateria com máxima precisão. Demucs é mais rápido. ADTOF roda direto no navegador sem separar stems.'
+                          : 'ADTOF Frame_RNN analisa a música direto no seu navegador, focando apenas na bateria e ignorando guitarra e voz.'
+                      }
+                    />
                   </label>
                   {backendOnline ? (
                     <div className="grid grid-cols-3 gap-1">
@@ -517,8 +526,12 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
-                    Quantização
+                  <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-zinc-500 mb-1.5">
+                    <span>Quantização</span>
+                    <HelpTooltip
+                      title="O que é Quantização?"
+                      text='Alinha as batidas detectadas à grade do compasso/BPM. "Livre" mantém o timing humano original do baterista (recomendado para rock e ao vivo). "1/8" ou "1/16" puxa as notas para colcheias ou semicolcheias exatas (útil em eletrônica ou batidas muito mecânicas).'
+                    />
                   </label>
                   <div className="grid grid-cols-3 gap-1">
                     {([0, 8, 16] as const).map((q) => (
@@ -542,15 +555,27 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               <div className="flex flex-wrap gap-4 text-[11px] text-zinc-400 pt-1">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input type="checkbox" checked={splitToms} onChange={(e) => setSplitToms(e.target.checked)} />
-                  3 Tons por Pitch
+                  <span>3 Tons por Pitch</span>
+                  <HelpTooltip
+                    title="Separar 3 Tons por Pitch"
+                    text="Usa a altura (frequência) de cada batida nos tons para distinguir automaticamente Tom 1 (agudo), Tom 2 (médio) e Surdo (grave)."
+                  />
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input type="checkbox" checked={splitCymbals} onChange={(e) => setSplitCymbals(e.target.checked)} />
-                  Crash vs Ride
+                  <span>Crash vs Ride</span>
+                  <HelpTooltip
+                    title="Separar Crash vs Ride"
+                    text="Diferencia pratos de ataque (Crash) de pratos de condução (Ride) analisando o brilho e o tempo de sustentação do som."
+                  />
                 </label>
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input type="checkbox" checked={detectOpenHH} onChange={(e) => setDetectOpenHH(e.target.checked)} />
-                  Chimbal Aberto
+                  <span>Chimbal Aberto</span>
+                  <HelpTooltip
+                    title="Detectar Chimbal Aberto"
+                    text="Identifica batidas mais longas e chiadas do chimbal aberto, separando das batidas secas de chimbal fechado."
+                  />
                 </label>
               </div>
 

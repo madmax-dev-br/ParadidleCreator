@@ -15,6 +15,7 @@ import {
   TranscriptionOptions,
 } from '../types/paradiddle';
 import { DRUM_PIECES } from '../utils/drumKitConfig';
+import { HelpTooltip } from './HelpTooltip';
 
 interface StudioSidebarProps {
   project: ProjectData;
@@ -178,8 +179,12 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
 
             {/* Quick Monitoring Modes */}
             <section className="p-3.5 space-y-2">
-              <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Monitoramento
+              <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                <span>Monitoramento</span>
+                <HelpTooltip
+                  title="Modos de Monitoramento"
+                  text='Alterna rapidamente o que você ouve: "Sem Bateria" toca a faixa sem bateria + kit 3D; "Só Stem Demucs" isola apenas a bateria original; "Só Emulador" toca só as notas da partitura.'
+                />
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
@@ -346,7 +351,13 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
             <section className="p-3.5 space-y-3">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <span className="text-[11px] text-zinc-300">Offset de Calibração</span>
+                  <span className="flex items-center gap-1.5 text-[11px] text-zinc-300">
+                    <span>Offset de Calibração</span>
+                    <HelpTooltip
+                      title="Offset de Calibração (ms)"
+                      text="Ajusta a sincronia fina entre o áudio da música e as notas 3D. Use se sentir que as notas estão chegando um pouco antes ou depois da batida real."
+                    />
+                  </span>
                   <span className="font-mono tabular-nums text-[10px] text-zinc-200">
                     {project.metadata.calibration_offset_ms > 0 ? '+' : ''}
                     {project.metadata.calibration_offset_ms} ms
@@ -394,8 +405,12 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
             {project.has_activations ? (
               <section className="p-3.5 space-y-3.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    Threshold ADTOF (menor = mais notas)
+                  <span className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    <span>Threshold ADTOF</span>
+                    <HelpTooltip
+                      title="Sensibilidade da IA (Threshold)"
+                      text="Controla o quão forte um som precisa ser para virar nota. Valores menores detectam ghost notes e batidas sutis; valores maiores removem notas falsas e deixam apenas ataques fortes."
+                    />
                   </span>
                 </div>
 
@@ -438,8 +453,12 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 </div>
 
                 <div className="pt-1 space-y-2">
-                  <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    Quantização
+                  <div className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    <span>Quantização</span>
+                    <HelpTooltip
+                      title="Quantização na grade do ritmo"
+                      text='Puxa cada nota para a subdivisão mais próxima do BPM (Off = tempo humano livre; 1/8 = colcheia; 1/16 = semicolcheia; 1/32 = fusa). Ideal para corrigir pequenas imprecisões sem precisar editar nota por nota.'
+                    />
                   </div>
                   <div className="grid grid-cols-4 gap-1">
                     {([0, 8, 16, 32] as const).map((sub) => (
@@ -460,7 +479,13 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                   {localOpts.quantize_subdivision > 0 && (
                     <div>
                       <div className="flex justify-between text-[10px] text-zinc-400 mb-1">
-                        <span>Força</span>
+                        <span className="flex items-center gap-1">
+                          <span>Força</span>
+                          <HelpTooltip
+                            title="Força da Quantização"
+                            text="Define o quanto a nota é puxada para a grade: 100% crava exatamente no grid (mais robótico); 40%–70% alinha suavemente preservando o groove humano."
+                          />
+                        </span>
                         <span className="font-mono">{Math.round(localOpts.quantize_strength * 100)}%</span>
                       </div>
                       <input

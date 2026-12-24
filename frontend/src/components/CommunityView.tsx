@@ -30,6 +30,7 @@ interface CommunityViewProps {
   user: User | null;
   onOpenInStudio: (project: ProjectData, communityId?: string, ownerMeta?: CommunitySongMeta) => void;
   onOpenDetail: (song: CommunitySongMeta) => void;
+  onSendToQuestApp: (song: CommunitySongMeta) => void;
   refreshToken: number;
 }
 
@@ -39,6 +40,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   user,
   onOpenInStudio,
   onOpenDetail,
+  onSendToQuestApp,
   refreshToken,
 }) => {
   const [songs, setSongs] = useState<CommunitySongMeta[]>([]);
@@ -117,10 +119,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     } finally {
       setBusyCardId(null);
     }
-  };
-
-  const handleSendToQuestApp = (songId: string) => {
-    window.location.href = `paradiddle-studio://install?songId=${encodeURIComponent(songId)}`;
   };
 
   const handleDelete = async (song: CommunitySongMeta) => {
@@ -386,7 +384,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                         .zip
                       </button>
                       <button
-                        onClick={() => handleSendToQuestApp(song.id)}
+                        onClick={() => onSendToQuestApp(song)}
                         className="p-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 hover:text-white transition"
                         title="Enviar para o App Desktop (Meta Quest 3)"
                       >

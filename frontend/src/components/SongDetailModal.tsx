@@ -43,6 +43,7 @@ interface SongDetailModalProps {
   onOpenInStudio: (song: CommunitySongMeta) => void;
   onPreviewVersionInStudio: (project: ProjectData, song: CommunitySongMeta) => void;
   onDownloadZip: (song: CommunitySongMeta) => Promise<void> | void;
+  onSendToQuestApp: (song: CommunitySongMeta) => void;
   onEditSong?: (song: CommunitySongMeta) => void;
   onSongMutated: (patch: Partial<CommunitySongMeta> & { id: string }) => void;
 }
@@ -70,6 +71,7 @@ export const SongDetailModal: React.FC<SongDetailModalProps> = ({
   onOpenInStudio,
   onPreviewVersionInStudio,
   onDownloadZip,
+  onSendToQuestApp,
   onEditSong,
   onSongMutated,
 }) => {
@@ -308,9 +310,7 @@ export const SongDetailModal: React.FC<SongDetailModalProps> = ({
                   {downloadingZip ? 'Gerando .zip...' : 'Baixar .zip (.ogg)'}
                 </button>
                 <button
-                  onClick={() => {
-                    window.location.href = `paradiddle-studio://install?songId=${encodeURIComponent(song.id)}`;
-                  }}
+                  onClick={() => onSendToQuestApp(song)}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 text-xs font-medium transition"
                 >
                   <Usb className="w-3.5 h-3.5" />

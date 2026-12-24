@@ -58,6 +58,7 @@ import { PublishModal } from './components/PublishModal';
 import { CommunityView } from './components/CommunityView';
 import { MySongsView } from './components/MySongsView';
 import { SongDetailModal } from './components/SongDetailModal';
+import { QuestAppLaunchModal } from './components/QuestAppLaunchModal';
 import { DesktopAppView } from './components/DesktopAppView';
 
 type AppRoute = 'community' | 'my-songs' | 'studio' | 'desktop';
@@ -108,7 +109,9 @@ export default function App() {
   const [editIncludesChart, setEditIncludesChart] = useState(true);
   const [detailSong, setDetailSong] = useState<CommunitySongMeta | null>(null);
   const [detailInitialTab, setDetailInitialTab] = useState<'comments' | 'versions'>('comments');
+  const [questMissingSong, setQuestMissingSong] = useState<CommunitySongMeta | null>(null);
   const [communityRefreshToken, setCommunityRefreshToken] = useState(0);
+  const questLaunchCleanupRef = useRef<(() => void) | null>(null);
 
   const [project, setProject] = useState<ProjectData>(() => structuredClone(DEMO_PROJECTS[0]));
   const [difficulty, setDifficulty] = useState<DifficultyName>('Expert');
@@ -726,6 +729,80 @@ export default function App() {
     }
   };
 
+  /**
+   * Attempts to launch the local Paradiddle Studio Quest 3 Desktop app via custom protocol.
+   * If the browser window never loses focus / hides within ~1.4s (meaning no protocol handler
+   * is installed on the OS), opens QuestAppLaunchModal explaining the app with download links.
+   */
+  const handleSendToQuestApp = useCallback((song: CommunitySongMeta) => {
+    questLaunchCleanupRef.current?.();
+    setQuestMissingSong(null);
+
+    let appOpened = false;
+    let blurredAt = 0;
+
+    const cleanup = () => {
+      window.clearTimeout(fallbackTimer);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onVis);
+      questLaunchCleanupRef.current = null;
+    };
+
+    const onBlur = () => {
+      blurredAt = Date.now();
+      appOpened = true;
+    };
+
+    const onFocus = () => {
+      // If blur lasted < 350ms, the OS/browser immediately rejected the unknown protocol
+      if (blurredAt > 0 && Date.now() - blurredAt < 350) {
+        appOpened = false;
+      }
+    };
+
+    const onHide = () => {
+      appOpened = true;
+      cleanup();
+    };
+
+    const onVis = () => {
+      if (document.hidden) {
+        appOpened = true;
+        cleanup();
+      }
+    };
+
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onVis);
+
+    const fallbackTimer = window.setTimeout(() => {
+      cleanup();
+      if (!appOpened && document.visibilityState === 'visible') {
+        setQuestMissingSong(song);
+      }
+    }, 1400);
+
+    questLaunchCleanupRef.current = cleanup;
+
+    const protocolUrl = `paradiddle-studio://install?songId=${encodeURIComponent(song.id)}`;
+    const link = document.createElement('a');
+    link.href = protocolUrl;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      questLaunchCleanupRef.current?.();
+    };
+  }, []);
+
   const handleUpdateMetadata = (patch: Partial<SongMetadata>) => {
     setProject((prev) => {
       const next = { ...prev, metadata: { ...prev.metadata, ...patch } };
@@ -962,6 +1039,7 @@ export default function App() {
             handleProjectLoaded(proj, undefined, cid, ownerMeta ?? null)
           }
           onOpenDetail={(song) => handleOpenDetailModal(song, 'comments')}
+          onSendToQuestApp={handleSendToQuestApp}
           refreshToken={communityRefreshToken}
         />
       )}
@@ -1183,6 +1261,7 @@ export default function App() {
             setCommunityRefreshToken((n) => n + 1);
           }
         }}
+        onSendToQuestApp={handleSendToQuestApp}
         onEditSong={handleEditDetailsOnly}
         onSongMutated={(patch) => {
           setDetailSong((prev) => (prev && prev.id === patch.id ? { ...prev, ...patch } : prev));
@@ -1190,6 +1269,26 @@ export default function App() {
             setEditingSong((prev) => (prev ? { ...prev, ...patch } : prev));
           }
           setCommunityRefreshToken((n) => n + 1);
+        }}
+      />
+
+      <QuestAppLaunchModal
+        song={questMissingSong}
+        onClose={() => setQuestMissingSong(null)}
+        onRetryOpen={(song) => handleSendToQuestApp(song)}
+        onGoToDesktopPage={() => {
+          setDetailSong(null);
+          navigate('desktop');
+        }}
+        onDownloadZip={(song) => {
+          void downloadCommunitySongZip(song).then((res) => {
+            if (res) {
+              setDetailSong((prev) =>
+                prev && prev.id === song.id ? { ...prev, downloads: res.downloads } : prev,
+              );
+              setCommunityRefreshToken((n) => n + 1);
+            }
+          });
         }}
       />
 

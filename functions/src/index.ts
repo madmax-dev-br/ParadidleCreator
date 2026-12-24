@@ -11,6 +11,12 @@ import {
 } from './apiKeys';
 import { handleMcpHttpRequest } from './mcpServer';
 import {
+  decodeBase64Input,
+  MAX_COVER_UPLOAD_BYTES,
+  normalizeAvatarImage,
+  saveBufferToFirebaseStorage,
+} from './mediaProcessor';
+import {
   enforceRateLimits,
   getHashedClientIp,
   readWindowStatus,
@@ -1136,6 +1142,111 @@ export const revokeApiKey = onCall(CALLABLE_OPTS, async (request) => {
   await revokeUserApiKey(db, uid, String(payload.keyId || ''));
   return { ok: true };
 });
+
+/**
+ * Update the signed-in user's nickname (`displayName`) and/or profile photo (`avatarBase64`).
+ * - Enforces PT-BR/EN profanity & URL guardrails on nickname
+ * - Crops/compresses uploaded avatar (256x256 JPEG), moderates via Google Cloud Vision SafeSearch,
+ *   saves to Firebase Storage `avatars/{uid}.jpg`
+ * - Updates Firebase Auth user record, `/users/{uid}`, AND propagates updated `authorName` / `authorPhoto`
+ *   to all songs authored by this user so the community catalog stays in sync immediately.
+ */
+export const updateUserProfile = onCall(
+  {
+    ...CALLABLE_OPTS,
+    memory: '512MiB',
+    timeoutSeconds: 60,
+  },
+  async (request) => {
+    const uid = requireAuth(request);
+
+    await enforceRateLimits(db, [
+      {
+        bucketId: `prof_u_1h_${uid}`,
+        maxRequests: 15,
+        windowMs: ONE_HOUR_MS,
+        cooldownMs: 5 * 1000,
+        actionLabel: 'atualizar perfil',
+      },
+    ]);
+
+    const payload = (request.data ?? {}) as Record<string, unknown>;
+    const currentUser = await adminAuth.getUser(uid);
+
+    let nextDisplayName = (currentUser.displayName || currentUser.email?.split('@')[0] || 'Baterista').slice(0, 50);
+    if (typeof payload.displayName === 'string') {
+      const cleaned = payload.displayName.trim();
+      if (cleaned.length < 2 || cleaned.length > 50) {
+        throw new HttpsError(
+          'invalid-argument',
+          'O nick deve ter entre 2 e 50 caracteres.',
+        );
+      }
+      assertCleanCommunityText(cleaned, 'nick');
+      nextDisplayName = cleaned;
+    }
+
+    let nextPhotoUrl = currentUser.photoURL || '';
+    if (payload.removePhoto === true) {
+      nextPhotoUrl = '';
+      await adminStorage
+        .bucket(STORAGE_BUCKET)
+        .file(`avatars/${uid}.jpg`)
+        .delete({ ignoreNotFound: true })
+        .catch(() => {});
+    } else if (typeof payload.avatarBase64 === 'string' && payload.avatarBase64.trim()) {
+      const rawBuf = decodeBase64Input(payload.avatarBase64, MAX_COVER_UPLOAD_BYTES, 'foto de perfil');
+      const { jpegBuffer, dataUrl } = await normalizeAvatarImage(rawBuf);
+      await moderateCoverImage(dataUrl);
+      const saved = await saveBufferToFirebaseStorage(
+        adminStorage.bucket(STORAGE_BUCKET),
+        `avatars/${uid}.jpg`,
+        jpegBuffer,
+        'image/jpeg',
+      );
+      nextPhotoUrl = saved.downloadUrl;
+    }
+
+    await adminAuth.updateUser(uid, {
+      displayName: nextDisplayName,
+      photoURL: nextPhotoUrl || null,
+    });
+
+    await db.collection('users').doc(uid).set(
+      {
+        displayName: nextDisplayName,
+        photoURL: nextPhotoUrl,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    // Propagate updated nick/photo to all songs owned by this user (max 50 songs -> fits in 1 batch!)
+    const userSongsSnap = await db
+      .collection('songs')
+      .where('authorUid', '==', uid)
+      .limit(MAX_SONGS_PER_USER)
+      .get();
+
+    if (!userSongsSnap.empty) {
+      const batch = db.batch();
+      userSongsSnap.forEach((docSnap) => {
+        batch.update(docSnap.ref, {
+          authorName: nextDisplayName,
+          authorPhoto: nextPhotoUrl,
+        });
+      });
+      await batch.commit();
+    }
+
+    return {
+      ok: true,
+      displayName: nextDisplayName,
+      photoURL: nextPhotoUrl,
+      songsUpdated: userSongsSnap.size,
+    };
+  },
+);
 
 /**
  * Remote Paradiddle Studio MCP Server (Streamable HTTP JSON-RPC 2.0 + `/upload`).

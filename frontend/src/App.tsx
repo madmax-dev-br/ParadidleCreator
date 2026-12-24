@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
-  FileMusic,
   Globe,
   History,
   Laptop,
@@ -12,6 +11,7 @@ import {
   Plug,
   Sliders,
   Upload,
+  User as UserIcon,
   Users,
   X,
   Youtube,
@@ -58,35 +58,39 @@ import { AuthModal } from './components/AuthModal';
 import { PublishModal } from './components/PublishModal';
 import { CommunityView } from './components/CommunityView';
 import { MySongsView } from './components/MySongsView';
-import { SongDetailModal } from './components/SongDetailModal';
+import { SongPageView } from './components/SongPageView';
 import { QuestAppLaunchModal } from './components/QuestAppLaunchModal';
 import { DesktopAppView } from './components/DesktopAppView';
 import { McpView } from './components/McpView';
 
-type AppRoute = 'community' | 'my-songs' | 'studio' | 'desktop' | 'mcp';
+type AppRoute = 'community' | 'profile' | 'studio' | 'desktop' | 'mcp';
 
-function parseHashRoute(): { route: AppRoute; songId: string | null } {
+function parseHashRoute(): { route: AppRoute; songId: string | null; communitySongId: string | null } {
   const raw = window.location.hash.replace(/^#\/?/, '').trim();
   if (!raw || raw === 'community' || raw === 'comunidade') {
-    return { route: 'community', songId: null };
+    return { route: 'community', songId: null, communitySongId: null };
   }
-  if (raw === 'my-songs' || raw === 'minhas-musicas') {
-    return { route: 'my-songs', songId: null };
+  if (raw.startsWith('song/') || raw.startsWith('community/')) {
+    const id = decodeURIComponent(raw.slice(raw.indexOf('/') + 1).split('?')[0]);
+    return { route: 'community', songId: null, communitySongId: id || null };
+  }
+  if (raw === 'profile' || raw === 'perfil' || raw === 'my-songs' || raw === 'minhas-musicas') {
+    return { route: 'profile', songId: null, communitySongId: null };
   }
   if (raw === 'desktop' || raw === 'quest' || raw === 'app') {
-    return { route: 'desktop', songId: null };
+    return { route: 'desktop', songId: null, communitySongId: null };
   }
   if (raw === 'mcp' || raw === 'api' || raw === 'api-keys') {
-    return { route: 'mcp', songId: null };
+    return { route: 'mcp', songId: null, communitySongId: null };
   }
   if (raw.startsWith('studio/')) {
     const id = decodeURIComponent(raw.slice('studio/'.length).split('?')[0]);
-    return { route: 'studio', songId: id || null };
+    return { route: 'studio', songId: id || null, communitySongId: null };
   }
   if (raw === 'studio') {
-    return { route: 'studio', songId: null };
+    return { route: 'studio', songId: null, communitySongId: null };
   }
-  return { route: 'community', songId: null };
+  return { route: 'community', songId: null, communitySongId: null };
 }
 
 const INITIAL_SCORE: PlayScoreState = {
@@ -103,17 +107,19 @@ export default function App() {
   const initialParsed = parseHashRoute();
   const [route, setRoute] = useState<AppRoute>(initialParsed.route);
   const [activeCommunitySongId, setActiveCommunitySongId] = useState<string | null>(initialParsed.songId);
+  const [selectedSongPageId, setSelectedSongPageId] = useState<string | null>(initialParsed.communitySongId);
+  const [selectedSongPageMeta, setSelectedSongPageMeta] = useState<CommunitySongMeta | null>(null);
+  const [selectedSongPageTab, setSelectedSongPageTab] = useState<'comments' | 'versions'>('comments');
   const [loadingRemoteSong, setLoadingRemoteSong] = useState(false);
 
   const [user, setUser] = useState<User | null>(null);
+  const [, setProfileVersionTick] = useState(0);
   const [authOpen, setAuthOpen] = useState(false);
   const [authReason, setAuthReason] = useState<string | undefined>(undefined);
   const [pendingPublishAfterAuth, setPendingPublishAfterAuth] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [editingSong, setEditingSong] = useState<CommunitySongMeta | null>(null);
   const [editIncludesChart, setEditIncludesChart] = useState(true);
-  const [detailSong, setDetailSong] = useState<CommunitySongMeta | null>(null);
-  const [detailInitialTab, setDetailInitialTab] = useState<'comments' | 'versions'>('comments');
   const [questMissingSong, setQuestMissingSong] = useState<CommunitySongMeta | null>(null);
   const [communityRefreshToken, setCommunityRefreshToken] = useState(0);
   const questLaunchCleanupRef = useRef<(() => void) | null>(null);
@@ -220,6 +226,10 @@ export default function App() {
     const onHash = () => {
       const parsed = parseHashRoute();
       setRoute(parsed.route);
+      setSelectedSongPageId(parsed.communitySongId);
+      if (!parsed.communitySongId) {
+        setSelectedSongPageMeta(null);
+      }
       if (parsed.songId && parsed.songId !== activeCommunitySongId) {
         setActiveCommunitySongId(parsed.songId);
       }
@@ -242,8 +252,16 @@ export default function App() {
     if (nextRoute === 'studio' && songId) {
       window.location.hash = `#/studio/${encodeURIComponent(songId)}`;
       setActiveCommunitySongId(songId);
+      setSelectedSongPageId(null);
+    } else if (nextRoute === 'community' && songId) {
+      window.location.hash = `#/song/${encodeURIComponent(songId)}`;
+      setSelectedSongPageId(songId);
     } else {
       window.location.hash = `#/${nextRoute}`;
+      if (nextRoute === 'community') {
+        setSelectedSongPageId(null);
+        setSelectedSongPageMeta(null);
+      }
     }
     setRoute(nextRoute);
   }, []);
@@ -711,27 +729,18 @@ export default function App() {
       handleOpenAuthPrompt('Entre na sua conta para editar sua música.');
       return;
     }
-    setDetailSong(null);
     setEditingSong(meta);
     setEditIncludesChart(false);
     setPublishOpen(true);
   };
 
-  const handleOpenDetailModal = (meta: CommunitySongMeta, initialTab: 'comments' | 'versions' = 'comments') => {
-    setDetailInitialTab(initialTab);
-    setDetailSong(meta);
-  };
-
-  const handleOpenSongFromDetail = async (meta: CommunitySongMeta) => {
-    setDetailSong(null);
-    setLoadingRemoteSong(true);
-    try {
-      const { project: loaded, meta: freshMeta } = await loadCommunitySongFull(meta.id);
-      const isMine = Boolean(user && user.uid === freshMeta.authorUid);
-      handleProjectLoaded(loaded, undefined, freshMeta.id, isMine ? freshMeta : null);
-    } finally {
-      setLoadingRemoteSong(false);
-    }
+  const handleOpenSongPage = (
+    meta: CommunitySongMeta,
+    initialTab: 'comments' | 'versions' = 'comments',
+  ) => {
+    setSelectedSongPageMeta(meta);
+    setSelectedSongPageTab(initialTab);
+    navigate('community', meta.id);
   };
 
   /**
@@ -956,7 +965,7 @@ export default function App() {
             {(
               [
                 ['community', 'Comunidade', Users],
-                ['my-songs', 'Minhas Músicas', FileMusic],
+                ['profile', 'Meu Perfil', UserIcon],
                 ['studio', 'Studio 3D', Sliders],
                 ['desktop', 'App Quest 3', Laptop],
                 ['mcp', 'MCP / API', Plug],
@@ -998,21 +1007,27 @@ export default function App() {
           </button>
 
           {user ? (
-            <div className="flex items-center gap-2 pl-2 border-l border-white/[0.08]">
-              {user.photoURL ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'Avatar'}
-                  className="w-6 h-6 rounded-full border border-white/15 object-cover"
-                />
-              ) : (
-                <div className="w-6 h-6 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-[10px] font-semibold text-zinc-200">
-                  {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
-                </div>
-              )}
-              <span className="hidden md:inline text-[11px] text-zinc-300 max-w-[120px] truncate">
-                {user.displayName || user.email?.split('@')[0]}
-              </span>
+            <div className="flex items-center gap-1.5 pl-2 border-l border-white/[0.08]">
+              <button
+                onClick={() => navigate('profile')}
+                className="flex items-center gap-2 px-1.5 py-1 rounded-md hover:bg-white/[0.06] transition"
+                title="Abrir meu perfil e gerenciar minhas músicas"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Avatar'}
+                    className="w-6 h-6 rounded-full border border-white/15 object-cover"
+                  />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-[10px] font-semibold text-zinc-200">
+                    {(user.displayName || user.email || 'U').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <span className="hidden md:inline text-[11px] text-zinc-200 max-w-[120px] truncate font-medium">
+                  {user.displayName || user.email?.split('@')[0]}
+                </span>
+              </button>
               <button
                 onClick={() => void signOut(auth)}
                 className="p-1.5 rounded-md text-zinc-500 hover:text-zinc-100 hover:bg-white/[0.06]"
@@ -1037,31 +1052,68 @@ export default function App() {
         </div>
       </header>
 
-      {/* ROUTE 1: COMMUNITY HUB */}
+      {/* ROUTE 1: COMMUNITY HUB & IN-TAB SONG PAGE (WITH EMBEDDED SOFT 3D STUDIO) */}
       {route === 'community' && (
-        <CommunityView
-          user={user}
-          onOpenInStudio={(proj, cid, ownerMeta) =>
-            handleProjectLoaded(proj, undefined, cid, ownerMeta ?? null)
-          }
-          onOpenDetail={(song) => handleOpenDetailModal(song, 'comments')}
-          onSendToQuestApp={handleSendToQuestApp}
-          refreshToken={communityRefreshToken}
-        />
+        selectedSongPageId ? (
+          <SongPageView
+            songId={selectedSongPageId}
+            initialMeta={selectedSongPageMeta}
+            initialTab={selectedSongPageTab}
+            user={user}
+            onBack={() => navigate('community')}
+            onRequireAuth={handleOpenAuthPrompt}
+            onOpenInFullStudio={(proj, meta, isOwner) =>
+              handleProjectLoaded(proj, undefined, meta.id, isOwner ? meta : null)
+            }
+            onDownloadZip={async (song) => {
+              const res = await downloadCommunitySongZip(song);
+              if (res) {
+                setSelectedSongPageMeta((prev) =>
+                  prev && prev.id === song.id ? { ...prev, downloads: res.downloads } : prev,
+                );
+                setCommunityRefreshToken((n) => n + 1);
+              }
+            }}
+            onSendToQuestApp={handleSendToQuestApp}
+            onEditDetails={handleEditDetailsOnly}
+            onSongMutated={(patch) => {
+              setSelectedSongPageMeta((prev) => (prev && prev.id === patch.id ? { ...prev, ...patch } : prev));
+              if (editingSong && editingSong.id === patch.id) {
+                setEditingSong((prev) => (prev ? { ...prev, ...patch } : prev));
+              }
+              setCommunityRefreshToken((n) => n + 1);
+            }}
+          />
+        ) : (
+          <CommunityView
+            user={user}
+            onOpenSongPage={handleOpenSongPage}
+            onSendToQuestApp={handleSendToQuestApp}
+            refreshToken={communityRefreshToken}
+          />
+        )
       )}
 
-      {/* ROUTE 1B: MY SONGS CREATOR AREA */}
-      {route === 'my-songs' && (
+      {/* ROUTE 1B: CREATOR PROFILE & SONG MANAGEMENT */}
+      {route === 'profile' && (
         <MySongsView
           user={user}
           refreshToken={communityRefreshToken}
           onRequireAuth={handleOpenAuthPrompt}
+          onOpenSongPage={handleOpenSongPage}
           onEditInStudio={(proj, meta) => handleProjectLoaded(proj, undefined, meta.id, meta)}
           onEditDetailsOnly={handleEditDetailsOnly}
-          onOpenDetail={handleOpenDetailModal}
           onSongDeleted={(deletedId) => {
             if (editingSong?.id === deletedId) setEditingSong(null);
-            if (detailSong?.id === deletedId) setDetailSong(null);
+            if (selectedSongPageId === deletedId) {
+              setSelectedSongPageId(null);
+              setSelectedSongPageMeta(null);
+            }
+            setCommunityRefreshToken((n) => n + 1);
+          }}
+          onProfileUpdated={() => {
+            setUser(auth.currentUser);
+            setProfileVersionTick((t) => t + 1);
             setCommunityRefreshToken((n) => n + 1);
           }}
         />
@@ -1254,47 +1306,17 @@ export default function App() {
         }}
       />
 
-      <SongDetailModal
-        song={detailSong}
-        initialTab={detailInitialTab}
-        user={user}
-        onClose={() => setDetailSong(null)}
-        onRequireAuth={handleOpenAuthPrompt}
-        onOpenInStudio={(song) => void handleOpenSongFromDetail(song)}
-        onPreviewVersionInStudio={(verProj, meta) => {
-          const isMine = Boolean(user && user.uid === meta.authorUid);
-          handleProjectLoaded(verProj, undefined, meta.id, isMine ? meta : null);
-        }}
-        onDownloadZip={async (song) => {
-          const res = await downloadCommunitySongZip(song);
-          if (res) {
-            setDetailSong((prev) => (prev && prev.id === song.id ? { ...prev, downloads: res.downloads } : prev));
-            setCommunityRefreshToken((n) => n + 1);
-          }
-        }}
-        onSendToQuestApp={handleSendToQuestApp}
-        onEditSong={handleEditDetailsOnly}
-        onSongMutated={(patch) => {
-          setDetailSong((prev) => (prev && prev.id === patch.id ? { ...prev, ...patch } : prev));
-          if (editingSong && editingSong.id === patch.id) {
-            setEditingSong((prev) => (prev ? { ...prev, ...patch } : prev));
-          }
-          setCommunityRefreshToken((n) => n + 1);
-        }}
-      />
-
       <QuestAppLaunchModal
         song={questMissingSong}
         onClose={() => setQuestMissingSong(null)}
         onRetryOpen={(song) => handleSendToQuestApp(song)}
         onGoToDesktopPage={() => {
-          setDetailSong(null);
           navigate('desktop');
         }}
         onDownloadZip={(song) => {
           void downloadCommunitySongZip(song).then((res) => {
             if (res) {
-              setDetailSong((prev) =>
+              setSelectedSongPageMeta((prev) =>
                 prev && prev.id === song.id ? { ...prev, downloads: res.downloads } : prev,
               );
               setCommunityRefreshToken((n) => n + 1);

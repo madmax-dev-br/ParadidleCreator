@@ -385,7 +385,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   };
 
   const shareUrl = publishedId
-    ? `${window.location.origin}${window.location.pathname}#/studio/${publishedId}`
+    ? `${window.location.origin}${window.location.pathname}#/song/${publishedId}`
     : '';
 
   const activeAudioSummary = attachedAudioFile
@@ -473,12 +473,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             <div className="flex justify-center gap-2 pt-2">
               <button
                 onClick={() => {
-                  window.location.hash = isEditing ? '#/my-songs' : '#/community';
+                  window.location.hash = publishedId ? `#/song/${publishedId}` : '#/profile';
                   onClose();
                 }}
                 className="px-4 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold"
               >
-                {isEditing ? 'Ver em Minhas Músicas' : 'Ver na Comunidade'}
+                Ver página da música
               </button>
               <button
                 onClick={onClose}

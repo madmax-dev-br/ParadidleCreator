@@ -272,6 +272,71 @@ export async function normalizeCoverImageToDataUrl(inputBuf: Buffer): Promise<st
 }
 
 /**
+ * Square-crop and compress an uploaded profile avatar (JPEG/PNG/WebP up to 10 MB)
+ * into a crisp 256x256 JPEG buffer (< 90 KB) + dataUrl for Cloud Vision SafeSearch.
+ */
+export async function normalizeAvatarImage(
+  inputBuf: Buffer,
+): Promise<{ jpegBuffer: Buffer; dataUrl: string }> {
+  if (!inputBuf.length) {
+    throw new HttpsError('invalid-argument', 'Foto de perfil vazia.');
+  }
+  if (inputBuf.length > MAX_COVER_UPLOAD_BYTES) {
+    throw new HttpsError('invalid-argument', 'A foto de perfil excede o limite de 10 MB.');
+  }
+
+  const ff = getFfmpegBinary();
+  const tmpId = `ps_av_${crypto.randomUUID()}`;
+  const inPath = path.join(os.tmpdir(), `${tmpId}_in`);
+  const outPath = path.join(os.tmpdir(), `${tmpId}_out.jpg`);
+
+  try {
+    await fs.writeFile(inPath, inputBuf);
+    try {
+      await execFileAsync(
+        ff,
+        [
+          '-y',
+          '-v',
+          'error',
+          '-i',
+          inPath,
+          '-frames:v',
+          '1',
+          '-vf',
+          "crop=min(iw\\,ih):min(iw\\,ih),scale=256:256:flags=lanczos",
+          '-c:v',
+          'mjpeg',
+          '-q:v',
+          '4',
+          outPath,
+        ],
+        { timeout: 20_000, maxBuffer: 4 * 1024 * 1024 },
+      );
+    } catch {
+      throw new HttpsError(
+        'invalid-argument',
+        'Formato de imagem inválido. Envie uma foto PNG, JPEG ou WebP válida.',
+      );
+    }
+
+    const jpegBuffer = await fs.readFile(outPath);
+    if (!jpegBuffer.length || jpegBuffer.length > 160_000) {
+      throw new HttpsError('invalid-argument', 'Falha ao processar a foto de perfil.');
+    }
+    return {
+      jpegBuffer,
+      dataUrl: `data:image/jpeg;base64,${jpegBuffer.toString('base64')}`,
+    };
+  } finally {
+    await Promise.all([
+      fs.unlink(inPath).catch(() => {}),
+      fs.unlink(outPath).catch(() => {}),
+    ]);
+  }
+}
+
+/**
  * Pure Node minimal matte-vinyl 200x200 PNG generator (zero external dependencies)
  * used as a clean default cover when an MCP caller omits `coverBase64`.
  */

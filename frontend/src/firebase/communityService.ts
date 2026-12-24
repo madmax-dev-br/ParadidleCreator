@@ -405,23 +405,19 @@ export function generateCoverDataUrl(title: string, artist: string, bpm: number)
   ctx.fill();
 
   ctx.fillStyle = '#09090b';
-  ctx.fillRect(0, 290, size, 110);
+  ctx.fillRect(0, 296, size, 104);
   ctx.fillStyle = accent;
-  ctx.fillRect(0, 290, size, 2);
+  ctx.fillRect(0, 296, size, 2);
 
   ctx.fillStyle = '#f4f4f5';
-  ctx.font = '700 22px Inter, system-ui, sans-serif';
+  ctx.font = '700 23px Inter, system-ui, sans-serif';
   const shortTitle = title.length > 24 ? `${title.slice(0, 23)}…` : title || 'Untitled';
-  ctx.fillText(shortTitle, 24, 330);
+  ctx.fillText(shortTitle, 24, 340);
 
   ctx.fillStyle = '#a1a1aa';
-  ctx.font = '500 15px Inter, system-ui, sans-serif';
+  ctx.font = '500 16px Inter, system-ui, sans-serif';
   const shortArtist = artist.length > 30 ? `${artist.slice(0, 29)}…` : artist || 'Unknown Artist';
-  ctx.fillText(shortArtist, 24, 358);
-
-  ctx.fillStyle = '#71717a';
-  ctx.font = '600 12px monospace';
-  ctx.fillText(`PARADIDDLE STUDIO · ${Math.round(bpm || 120)} BPM`, 24, 384);
+  ctx.fillText(shortArtist, 24, 370);
 
   return canvas.toDataURL('image/jpeg', 0.85);
 }
@@ -718,6 +714,23 @@ const revokeApiKeyFn = httpsCallable<{ keyId: string }, { ok: boolean }>(
   functions,
   'revokeApiKey',
 );
+const updateUserProfileFn = httpsCallable<
+  { displayName?: string; avatarBase64?: string; removePhoto?: boolean },
+  { ok: boolean; displayName: string; photoURL: string; songsUpdated: number }
+>(functions, 'updateUserProfile');
+
+export async function updateMyProfile(input: {
+  displayName?: string;
+  avatarBase64?: string;
+  removePhoto?: boolean;
+}): Promise<{ displayName: string; photoURL: string; songsUpdated: number }> {
+  const res = await updateUserProfileFn(input);
+  return {
+    displayName: res.data.displayName,
+    photoURL: res.data.photoURL,
+    songsUpdated: res.data.songsUpdated,
+  };
+}
 
 export async function createMcpApiKey(
   label: string,

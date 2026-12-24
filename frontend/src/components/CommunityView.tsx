@@ -10,36 +10,42 @@ import {
   RefreshCw,
   Search,
   Star,
-  Trash2,
   Usb,
-  Youtube,
 } from 'lucide-react';
 import { User } from '../firebase/config';
 import {
   CommunitySongMeta,
-  deleteCommunitySong,
   downloadCommunitySongZip,
-  extractFunctionError,
   listCommunitySongs,
-  loadCommunitySongFull,
   SONG_GENRES,
 } from '../firebase/communityService';
-import { ProjectData } from '../types/paradiddle';
 
 interface CommunityViewProps {
   user: User | null;
-  onOpenInStudio: (project: ProjectData, communityId?: string, ownerMeta?: CommunitySongMeta) => void;
-  onOpenDetail: (song: CommunitySongMeta) => void;
+  onOpenSongPage: (song: CommunitySongMeta, initialTab?: 'comments' | 'versions') => void;
   onSendToQuestApp: (song: CommunitySongMeta) => void;
   refreshToken: number;
 }
 
-type SortMode = 'recent' | 'rating' | 'downloads' | 'bpm';
+type SortMode = 'relevant' | 'recent' | 'rating' | 'downloads' | 'comments';
+
+/**
+ * Composite relevance score balancing community star rating, downloads, discussion,
+ * and a gentle freshness boost for newer releases.
+ */
+function computeRelevanceScore(s: CommunitySongMeta): number {
+  const ratingSignal = (s.ratingAvg || 0) * Math.log10((s.ratingCount || 0) + 1) * 20;
+  const downloadsSignal = Math.log10((s.downloads || 0) + 1) * 16;
+  const commentsSignal = Math.min(25, (s.commentCount || 0) * 3);
+  const ageDays = Math.max(0, (Date.now() - (s.createdAtMs || 0)) / (1000 * 60 * 60 * 24));
+  const freshnessBoost = Math.max(0, 12 - ageDays * 0.4);
+  const audioBoost = s.media?.songUrl ? 4 : 0;
+  return ratingSignal + downloadsSignal + commentsSignal + freshnessBoost + audioBoost;
+}
 
 export const CommunityView: React.FC<CommunityViewProps> = ({
   user,
-  onOpenInStudio,
-  onOpenDetail,
+  onOpenSongPage,
   onSendToQuestApp,
   refreshToken,
 }) => {
@@ -48,7 +54,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [genre, setGenre] = useState<string>('Todos');
-  const [sortBy, setSortBy] = useState<SortMode>('recent');
+  const [sortBy, setSortBy] = useState<SortMode>('relevant');
   const [onlyMine, setOnlyMine] = useState(false);
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
 
@@ -85,25 +91,13 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         );
       })
       .sort((a, b) => {
+        if (sortBy === 'relevant') return computeRelevanceScore(b) - computeRelevanceScore(a);
         if (sortBy === 'rating') return b.ratingAvg - a.ratingAvg || b.ratingCount - a.ratingCount;
         if (sortBy === 'downloads') return b.downloads - a.downloads;
-        if (sortBy === 'bpm') return b.bpm - a.bpm;
+        if (sortBy === 'comments') return b.commentCount - a.commentCount || b.ratingAvg - a.ratingAvg;
         return b.createdAtMs - a.createdAtMs;
       });
   }, [songs, search, genre, sortBy, onlyMine, user]);
-
-  const handleOpenCommunitySong = async (song: CommunitySongMeta) => {
-    setBusyCardId(song.id);
-    try {
-      const { project, meta } = await loadCommunitySongFull(song.id);
-      const isMine = Boolean(user && user.uid === meta.authorUid);
-      onOpenInStudio(project, song.id, isMine ? meta : undefined);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao abrir partitura.');
-    } finally {
-      setBusyCardId(null);
-    }
-  };
 
   const handleDownloadCommunityZip = async (song: CommunitySongMeta) => {
     setBusyCardId(song.id);
@@ -121,35 +115,22 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
     }
   };
 
-  const handleDelete = async (song: CommunitySongMeta) => {
-    if (!window.confirm(`Remover "${song.title}" da comunidade?`)) return;
-    setBusyCardId(song.id);
-    try {
-      await deleteCommunitySong(song.id);
-      setSongs((prev) => prev.filter((s) => s.id !== song.id));
-    } catch (err) {
-      setError(extractFunctionError(err, 'Erro ao excluir música.').message);
-    } finally {
-      setBusyCardId(null);
-    }
-  };
-
   return (
     <div className="flex-1 overflow-y-auto bg-[#09090b]">
-      <div className="max-w-7xl mx-auto px-5 py-7 space-y-7">
-        {/* Clean Editorial Header (no duplicate nav CTAs — global navbar already has Studio 3D, Publicar & App Quest 3) */}
+      <div className="max-w-7xl mx-auto px-5 py-7 space-y-6">
+        {/* Clean Editorial Header */}
         <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-white/[0.08]">
           <div className="space-y-1.5 max-w-2xl">
             <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-zinc-500">
               <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d2e]" />
-              Comunidade Paradiddle Studio · Aberto para tocar & baixar sem conta
+              Comunidade · Prévia 3D &amp; download liberados sem conta
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-zinc-100">
-              Partituras de bateria para Paradiddle VR
+              Partituras da Comunidade
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              Teste qualquer música ao vivo no emulador 3D, edite as notas no sequenciador, baixe o pacote{' '}
-              <code className="text-zinc-300">.rlrr</code> ou envie direto por USB para o seu Meta Quest 3.
+              Abra qualquer música para assistir a bateria e as notas em 3D aqui mesmo, avaliar, comentar, baixar o{' '}
+              <code className="text-zinc-300">.zip</code> ou enviar direto por USB para o Meta Quest 3.
             </p>
           </div>
 
@@ -200,12 +181,14 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             <select
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortMode)}
-              className="bg-[#111114] border border-white/[0.09] rounded-md px-2.5 py-1.5 text-[11px] text-zinc-300 focus:outline-none"
+              className="bg-[#111114] border border-white/[0.09] rounded-md px-2.5 py-1.5 text-[11px] text-zinc-200 focus:outline-none"
+              aria-label="Ordenar músicas"
             >
+              <option value="relevant">Mais relevantes</option>
               <option value="recent">Mais recentes</option>
               <option value="rating">Melhor avaliadas</option>
               <option value="downloads">Mais baixadas</option>
-              <option value="bpm">Maior BPM</option>
+              <option value="comments">Mais comentadas</option>
             </select>
 
             {user && (
@@ -214,7 +197,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                 className={`px-2.5 py-1.5 rounded-md text-[11px] font-medium border transition ${
                   onlyMine
                     ? 'bg-zinc-800 border-white/25 text-white'
-                    : 'bg-[#111114] border-white/[0.07] text-zinc-400 hover:text-zinc-200'
+                    : 'bg-[#111114] border border-white/[0.07] text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 Minhas
@@ -246,16 +229,15 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
         ) : filtered.length > 0 ? (
           <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
             {filtered.map((song) => {
-              const isOwner = Boolean(user && user.uid === song.authorUid);
               const isBusy = busyCardId === song.id;
               return (
                 <article
                   key={song.id}
                   className="group bg-[#111114] border border-white/[0.08] hover:border-white/[0.18] rounded-xl overflow-hidden flex flex-col transition"
                 >
-                  {/* Square Album Cover with Hover Play Action */}
+                  {/* Square Album Cover -> Opens Song Page (with Soft 3D Studio) */}
                   <div
-                    onClick={() => void handleOpenCommunitySong(song)}
+                    onClick={() => onOpenSongPage(song, 'comments')}
                     className="relative aspect-square bg-[#09090b] overflow-hidden cursor-pointer"
                   >
                     {song.coverDataUrl ? (
@@ -270,38 +252,36 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       </div>
                     )}
 
-                    {/* Top badges */}
+                    {/* Clean Minimal Badges (Genre + Audio OGG only — no BPM clutter) */}
                     <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1 pointer-events-none">
                       <span className="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-medium text-zinc-200">
                         {song.genre}
                       </span>
                       <div className="flex items-center gap-1">
-                        {song.version > 1 && (
-                          <span className="px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-zinc-300">
-                            v{song.version}
+                        {song.media?.songUrl && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-emerald-400/30 text-[10px] font-mono text-emerald-300">
+                            <FileAudio className="w-2.5 h-2.5" />
+                            {song.media.drumsUrl ? 'Stems' : 'OGG'}
                           </span>
                         )}
-                        <span className="px-2 py-0.5 rounded bg-black/75 backdrop-blur-sm border border-white/10 text-[10px] font-mono text-zinc-200">
-                          {Math.round(song.bpm)} BPM
-                        </span>
                       </div>
                     </div>
 
-                    {/* Hover Play Overlay */}
+                    {/* Hover Preview Overlay */}
                     <div className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
                       <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-zinc-100 text-zinc-950 text-xs font-semibold shadow-xl">
-                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5 fill-current" />}
-                        Tocar no Studio 3D
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Ver música &amp; prévia 3D
                       </div>
                     </div>
                   </div>
 
-                  {/* Card Details */}
+                  {/* Simplified Card Details */}
                   <div className="p-3.5 flex-1 flex flex-col justify-between gap-3">
-                    <div className="space-y-1 min-w-0">
+                    <div className="space-y-1.5 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <button
-                          onClick={() => onOpenDetail(song)}
+                          onClick={() => onOpenSongPage(song, 'comments')}
                           className="text-sm font-semibold text-zinc-100 hover:underline truncate text-left"
                           title={song.title}
                         >
@@ -311,76 +291,83 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                           {song.difficulty}
                         </span>
                       </div>
+
                       <p className="text-xs text-zinc-400 truncate">
                         {song.artist}
                         {song.album ? <span className="text-zinc-600"> · {song.album}</span> : null}
                       </p>
-                      <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-1">
-                        <span className="truncate">por {song.authorName}</span>
-                        <span className="font-mono shrink-0 flex items-center gap-1.5">
-                          {song.media?.songUrl && (
-                            <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                              title={song.media.drumsUrl ? 'Áudio + Stems no Storage' : 'Áudio OGG incluso'}
-                            >
-                              <FileAudio className="w-2.5 h-2.5" />
-                              {song.media.drumsUrl ? 'Stems' : 'OGG'}
-                            </span>
-                          )}
-                          {song.media?.midiUrl && (
-                            <span className="px-1 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/25">
-                              MIDI
-                            </span>
-                          )}
-                          {song.youtubeUrl && <Youtube className="w-3 h-3 text-[#ff4d2e]" />}
-                          <span>{song.noteCount} notas · {song.downloads} dl</span>
-                        </span>
+
+                      {/* Author */}
+                      <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 pt-0.5">
+                        {song.authorPhoto ? (
+                          <img
+                            src={song.authorPhoto}
+                            alt={song.authorName}
+                            className="w-4 h-4 rounded-full object-cover border border-white/10 shrink-0"
+                          />
+                        ) : (
+                          <span className="w-4 h-4 rounded-full bg-zinc-800 border border-white/10 flex items-center justify-center text-[8px] font-semibold text-zinc-300 shrink-0">
+                            {song.authorName.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <span className="truncate">{song.authorName}</span>
                       </div>
 
-                      {/* Star rating + comments trigger */}
-                      <button
-                        type="button"
-                        onClick={() => onOpenDetail(song)}
-                        className="w-full flex items-center justify-between pt-1.5 text-[11px] text-zinc-400 hover:text-zinc-100 transition"
-                        title="Avaliar em estrelas, comentar e ver histórico de versões"
-                      >
-                        <span className="inline-flex items-center gap-1 font-mono">
+                      {/* Community Metrics: Stars, Comments, Downloads */}
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.05] text-[11px] font-mono">
+                        <button
+                          type="button"
+                          onClick={() => onOpenSongPage(song, 'comments')}
+                          className="inline-flex items-center gap-1 text-zinc-300 hover:text-white transition"
+                          title="Nota da comunidade"
+                        >
                           <Star
                             className={`w-3.5 h-3.5 ${
                               song.ratingCount > 0 ? 'text-amber-400 fill-amber-400' : 'text-zinc-600'
                             }`}
                           />
-                          <span className="text-zinc-200 font-semibold">
-                            {song.ratingCount > 0 ? song.ratingAvg.toFixed(1) : 'Avaliar'}
+                          <span className="font-semibold">
+                            {song.ratingCount > 0 ? song.ratingAvg.toFixed(1) : '—'}
                           </span>
                           {song.ratingCount > 0 && (
                             <span className="text-zinc-500">({song.ratingCount})</span>
                           )}
-                        </span>
-                        <span className="inline-flex items-center gap-1 font-mono text-zinc-500">
-                          <MessageSquare className="w-3 h-3" />
-                          <span>{song.commentCount}</span>
-                        </span>
-                      </button>
+                        </button>
+
+                        <div className="flex items-center gap-3 text-zinc-400">
+                          <button
+                            type="button"
+                            onClick={() => onOpenSongPage(song, 'comments')}
+                            className="inline-flex items-center gap-1 hover:text-zinc-100 transition"
+                            title="Comentários"
+                          >
+                            <MessageSquare className="w-3 h-3" />
+                            <span>{song.commentCount}</span>
+                          </button>
+                          <span className="inline-flex items-center gap-1" title="Downloads">
+                            <Download className="w-3 h-3" />
+                            <span>{song.downloads}</span>
+                          </span>
+                        </div>
+                      </div>
                     </div>
 
-                    {/* Action Row */}
+                    {/* Card Actions (No Studio or Delete buttons here — Studio is inside Song Page, Delete is in Profile Management!) */}
                     <div className="flex items-center gap-1.5 pt-2 border-t border-white/[0.06]">
                       <button
-                        onClick={() => void handleOpenCommunitySong(song)}
-                        disabled={isBusy}
+                        onClick={() => onOpenSongPage(song, 'comments')}
                         className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition"
                       >
                         <Play className="w-3 h-3 fill-current" />
-                        Studio
+                        Abrir música
                       </button>
                       <button
                         onClick={() => void handleDownloadCommunityZip(song)}
                         disabled={isBusy}
-                        className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200 text-[11px] font-medium transition"
+                        className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-200 text-[11px] font-medium transition disabled:opacity-40"
                         title="Baixar pacote .zip Paradiddle (sem login)"
                       >
-                        <Download className="w-3 h-3" />
+                        {isBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                         .zip
                       </button>
                       <button
@@ -390,16 +377,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       >
                         <Usb className="w-3.5 h-3.5" />
                       </button>
-                      {isOwner && (
-                        <button
-                          onClick={() => void handleDelete(song)}
-                          disabled={isBusy}
-                          className="p-1.5 rounded-md bg-[#18181c] hover:bg-rose-500/20 border border-white/[0.08] text-zinc-400 hover:text-rose-300 transition"
-                          title="Excluir minha música"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
                     </div>
                   </div>
                 </article>

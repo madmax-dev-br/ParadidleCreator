@@ -58,6 +58,7 @@ interface DrumStage3DProps {
   onPadHit: (instrument: CanonicalDrumId, velocity: number) => void;
   playScore: PlayScoreState;
   mutedLanes: Set<CanonicalDrumId>;
+  softPreview?: boolean;
 }
 
 function formatStageTime(sec: number): string {
@@ -168,6 +169,7 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
       onPadHit,
       playScore,
       mutedLanes,
+      softPreview = false,
     },
     ref,
   ) => {
@@ -1617,39 +1619,41 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
             )}
           </div>
 
-          <div className="flex flex-col items-end gap-2 pointer-events-auto shrink-0">
-            <button
-              onClick={onTogglePlayMode}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold border backdrop-blur-md whitespace-nowrap transition ${
-                playMode
-                  ? 'bg-[#ff4d2e] border-[#ff4d2e] text-white'
-                  : 'bg-[#111114]/85 border-white/[0.1] text-zinc-200 hover:border-white/25 hover:text-white'
-              }`}
-            >
-              <Gamepad2 className="w-3.5 h-3.5" />
-              {playMode ? 'Modo Jogar Ativo' : 'Modo Jogar'}
-            </button>
+          {!softPreview && (
+            <div className="flex flex-col items-end gap-2 pointer-events-auto shrink-0">
+              <button
+                onClick={onTogglePlayMode}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[11px] font-semibold border backdrop-blur-md whitespace-nowrap transition ${
+                  playMode
+                    ? 'bg-[#ff4d2e] border-[#ff4d2e] text-white'
+                    : 'bg-[#111114]/85 border-white/[0.1] text-zinc-200 hover:border-white/25 hover:text-white'
+                }`}
+              >
+                <Gamepad2 className="w-3.5 h-3.5" />
+                {playMode ? 'Modo Jogar Ativo' : 'Modo Jogar'}
+              </button>
 
-            {playMode && (
-              <div className="bg-[#111114]/92 backdrop-blur-md border border-white/10 rounded-lg px-3 py-2 text-right min-w-[168px]">
-                <div className="flex items-baseline justify-between gap-4">
-                  <span className="text-[10px] uppercase tracking-wider text-zinc-500">Score</span>
-                  <span className="font-mono tabular-nums text-base font-bold text-white">
-                    {playScore.score.toLocaleString()}
-                  </span>
+              {playMode && (
+                <div className="bg-[#111114]/92 backdrop-blur-md border border-white/10 rounded-lg px-3 py-2 text-right min-w-[168px]">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <span className="text-[10px] uppercase tracking-wider text-zinc-500">Score</span>
+                    <span className="font-mono tabular-nums text-base font-bold text-white">
+                      {playScore.score.toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4 mt-0.5 text-[11px]">
+                    <span className="text-amber-400 font-mono font-semibold">{playScore.combo}x</span>
+                    <span className="font-mono tabular-nums text-zinc-200">{accuracy}%</span>
+                  </div>
+                  <div className="flex justify-end gap-2 mt-1 text-[10px] font-mono text-zinc-500">
+                    <span className="text-emerald-400">P {playScore.perfect}</span>
+                    <span className="text-zinc-300">G {playScore.good}</span>
+                    <span className="text-rose-400">M {playScore.miss}</span>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between gap-4 mt-0.5 text-[11px]">
-                  <span className="text-amber-400 font-mono font-semibold">{playScore.combo}x</span>
-                  <span className="font-mono tabular-nums text-zinc-200">{accuracy}%</span>
-                </div>
-                <div className="flex justify-end gap-2 mt-1 text-[10px] font-mono text-zinc-500">
-                  <span className="text-emerald-400">P {playScore.perfect}</span>
-                  <span className="text-zinc-300">G {playScore.good}</span>
-                  <span className="text-rose-400">M {playScore.miss}</span>
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Play Mode Judgment Callout */}

@@ -1,0 +1,741 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  Disc3,
+  Download,
+  FileAudio,
+  History,
+  Loader2,
+  Lock,
+  MessageSquare,
+  Pencil,
+  Play,
+  RotateCcw,
+  Send,
+  ShieldCheck,
+  Sliders,
+  Star,
+  Trash2,
+  Usb,
+} from 'lucide-react';
+import { User } from '../firebase/config';
+import {
+  addSongComment,
+  CommunitySongMeta,
+  deleteSongComment,
+  extractFunctionError,
+  getMySongRating,
+  listSongComments,
+  listSongVersions,
+  loadCommunitySongFull,
+  rateCommunitySong,
+  restoreCommunitySongVersion,
+  SongComment,
+  SongVersionSnapshot,
+  versionSnapshotToProject,
+} from '../firebase/communityService';
+import { ProjectData } from '../types/paradiddle';
+import { SoftStudioPlayer } from './SoftStudioPlayer';
+
+interface SongPageViewProps {
+  songId: string;
+  initialMeta?: CommunitySongMeta | null;
+  initialTab?: 'comments' | 'versions';
+  user: User | null;
+  onBack: () => void;
+  onRequireAuth: (reason?: string) => void;
+  onOpenInFullStudio: (project: ProjectData, meta: CommunitySongMeta, isOwner: boolean) => void;
+  onDownloadZip: (song: CommunitySongMeta) => Promise<void> | void;
+  onSendToQuestApp: (song: CommunitySongMeta) => void;
+  onEditDetails?: (song: CommunitySongMeta) => void;
+  onSongMutated: (patch: Partial<CommunitySongMeta> & { id: string }) => void;
+}
+
+function formatDatePt(ms: number): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ms));
+  } catch {
+    return '';
+  }
+}
+
+export const SongPageView: React.FC<SongPageViewProps> = ({
+  songId,
+  initialMeta = null,
+  initialTab = 'comments',
+  user,
+  onBack,
+  onRequireAuth,
+  onOpenInFullStudio,
+  onDownloadZip,
+  onSendToQuestApp,
+  onEditDetails,
+  onSongMutated,
+}) => {
+  const [meta, setMeta] = useState<CommunitySongMeta | null>(initialMeta);
+  const [project, setProject] = useState<ProjectData | null>(null);
+  const [previewingVersion, setPreviewingVersion] = useState<number | null>(null);
+  const [loadingSong, setLoadingSong] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [tab, setTab] = useState<'comments' | 'versions'>(initialTab);
+  const [comments, setComments] = useState<SongComment[]>([]);
+  const [versions, setVersions] = useState<SongVersionSnapshot[]>([]);
+  const [loadingLists, setLoadingLists] = useState(false);
+
+  const [ratingAvg, setRatingAvg] = useState(initialMeta?.ratingAvg || 0);
+  const [ratingCount, setRatingCount] = useState(initialMeta?.ratingCount || 0);
+  const [myRating, setMyRating] = useState(0);
+  const [hoverStar, setHoverStar] = useState(0);
+  const [ratingBusy, setRatingBusy] = useState(false);
+  const [downloadingZip, setDownloadingZip] = useState(false);
+
+  const [commentText, setCommentText] = useState('');
+  const [commentBusy, setCommentBusy] = useState(false);
+  const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
+  const [feedbackErr, setFeedbackErr] = useState<string | null>(null);
+  const [feedbackOk, setFeedbackOk] = useState<string | null>(null);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab, songId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingSong(true);
+    setLoadingLists(true);
+    setLoadError(null);
+    setPreviewingVersion(null);
+    setFeedbackErr(null);
+    setFeedbackOk(null);
+
+    Promise.all([
+      loadCommunitySongFull(songId),
+      listSongComments(songId).catch(() => []),
+      listSongVersions(songId).catch(() => []),
+      user ? getMySongRating(songId, user.uid) : Promise.resolve(0),
+    ])
+      .then(([{ project: loadedProject, meta: loadedMeta }, cmts, vers, mine]) => {
+        if (cancelled) return;
+        setMeta(loadedMeta);
+        setProject(loadedProject);
+        setRatingAvg(loadedMeta.ratingAvg || 0);
+        setRatingCount(loadedMeta.ratingCount || 0);
+        setComments(cmts);
+        setVersions(vers);
+        setMyRating(mine);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : 'Não foi possível carregar esta música.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoadingSong(false);
+          setLoadingLists(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [songId, user?.uid]);
+
+  const activePreviewProject =
+    previewingVersion !== null && meta
+      ? (() => {
+          const found = versions.find((v) => v.version === previewingVersion);
+          return found ? versionSnapshotToProject(meta, found) : project;
+        })()
+      : project;
+
+  const isOwner = Boolean(user && meta && user.uid === meta.authorUid);
+
+  const handleRate = async (stars: number) => {
+    if (!meta) return;
+    if (!user) {
+      onRequireAuth('Faça login para avaliar esta música em estrelas.');
+      return;
+    }
+    setRatingBusy(true);
+    setFeedbackErr(null);
+    setFeedbackOk(null);
+    try {
+      const res = await rateCommunitySong(meta.id, stars);
+      setMyRating(res.userRating);
+      setRatingAvg(res.ratingAvg);
+      setRatingCount(res.ratingCount);
+      setMeta((prev) => (prev ? { ...prev, ratingAvg: res.ratingAvg, ratingCount: res.ratingCount } : prev));
+      onSongMutated({ id: meta.id, ratingAvg: res.ratingAvg, ratingCount: res.ratingCount });
+      setFeedbackOk(`Avaliação salva: ${stars} ${stars === 1 ? 'estrela' : 'estrelas'}.`);
+    } catch (err) {
+      setFeedbackErr(extractFunctionError(err, 'Erro ao enviar avaliação.').message);
+    } finally {
+      setRatingBusy(false);
+    }
+  };
+
+  const handleSubmitComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!meta) return;
+    if (!user) {
+      onRequireAuth('Faça login para comentar nesta música.');
+      return;
+    }
+    const clean = commentText.trim();
+    if (clean.length < 2) {
+      setFeedbackErr('Escreva pelo menos 2 caracteres.');
+      return;
+    }
+    setCommentBusy(true);
+    setFeedbackErr(null);
+    setFeedbackOk(null);
+    try {
+      const created = await addSongComment(meta.id, clean);
+      const nextCount = comments.length + 1;
+      setComments((prev) => [created, ...prev]);
+      setCommentText('');
+      setMeta((prev) => (prev ? { ...prev, commentCount: nextCount } : prev));
+      onSongMutated({ id: meta.id, commentCount: nextCount });
+    } catch (err) {
+      setFeedbackErr(extractFunctionError(err, 'Não foi possível enviar o comentário.').message);
+    } finally {
+      setCommentBusy(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!meta) return;
+    setFeedbackErr(null);
+    try {
+      await deleteSongComment(meta.id, commentId);
+      const nextCount = Math.max(0, comments.length - 1);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      setMeta((prev) => (prev ? { ...prev, commentCount: nextCount } : prev));
+      onSongMutated({ id: meta.id, commentCount: nextCount });
+    } catch (err) {
+      setFeedbackErr(extractFunctionError(err, 'Erro ao excluir comentário.').message);
+    }
+  };
+
+  const handleRestoreVersion = async (targetVersion: number) => {
+    if (!meta) return;
+    if (!window.confirm(`Restaurar a partitura e detalhes da v${targetVersion} como uma nova versão? O áudio original (.ogg) não muda.`)) {
+      return;
+    }
+    setRestoringVersion(targetVersion);
+    setFeedbackErr(null);
+    setFeedbackOk(null);
+    try {
+      const res = await restoreCommunitySongVersion(meta.id, targetVersion);
+      const [{ project: freshProj, meta: freshMeta }, updatedVersions] = await Promise.all([
+        loadCommunitySongFull(meta.id),
+        listSongVersions(meta.id),
+      ]);
+      setProject(freshProj);
+      setMeta(freshMeta);
+      setVersions(updatedVersions);
+      setPreviewingVersion(null);
+      onSongMutated({
+        id: meta.id,
+        version: res.version,
+        title: freshMeta.title,
+        artist: freshMeta.artist,
+        noteCount: freshMeta.noteCount,
+      });
+      setFeedbackOk(`Versão v${targetVersion} restaurada como v${res.version}.`);
+    } catch (err) {
+      setFeedbackErr(extractFunctionError(err, 'Erro ao restaurar versão.').message);
+    } finally {
+      setRestoringVersion(null);
+    }
+  };
+
+  if (loadingSong && !meta) {
+    return (
+      <div className="flex-1 overflow-y-auto bg-[#09090b] flex items-center justify-center p-12 text-zinc-500 gap-2">
+        <Loader2 className="w-5 h-5 animate-spin" />
+        <span className="text-xs">Carregando música...</span>
+      </div>
+    );
+  }
+
+  if (loadError || !meta) {
+    return (
+      <div className="flex-1 overflow-y-auto bg-[#09090b] p-6">
+        <div className="max-w-3xl mx-auto space-y-4">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Voltar para Comunidade
+          </button>
+          <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-5 text-xs text-rose-300">
+            {loadError || 'Música não encontrada.'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex-1 overflow-y-auto bg-[#09090b]">
+      <div className="max-w-6xl mx-auto px-5 py-6 space-y-6">
+        {/* Top Action Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#111114] hover:bg-[#18181c] border border-white/[0.08] text-xs text-zinc-300 hover:text-white transition"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Voltar para Comunidade
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={async () => {
+                setDownloadingZip(true);
+                try {
+                  await onDownloadZip(meta);
+                  setMeta((prev) => (prev ? { ...prev, downloads: prev.downloads + 1 } : prev));
+                } finally {
+                  setDownloadingZip(false);
+                }
+              }}
+              disabled={downloadingZip}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-xs font-medium transition disabled:opacity-45"
+            >
+              {downloadingZip ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              {downloadingZip ? 'Gerando .zip...' : 'Baixar .zip'}
+            </button>
+
+            <button
+              onClick={() => onSendToQuestApp(meta)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-xs font-medium transition"
+            >
+              <Usb className="w-3.5 h-3.5" />
+              Quest 3
+            </button>
+
+            {isOwner && onEditDetails && (
+              <button
+                onClick={() => onEditDetails(meta)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-xs font-medium transition"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Editar detalhes
+              </button>
+            )}
+
+            {activePreviewProject && (
+              <button
+                onClick={() => onOpenInFullStudio(activePreviewProject, meta, isOwner)}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition"
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                {isOwner ? 'Editar no Studio' : 'Abrir no Studio'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Clean Song Header (No BPM or redundant platform branding) */}
+        <section className="rounded-xl bg-[#111114] border border-white/[0.08] p-4 sm:p-5 flex flex-col sm:flex-row gap-4 sm:items-center">
+          <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-lg overflow-hidden bg-[#09090b] border border-white/[0.08] shrink-0">
+            {meta.coverDataUrl ? (
+              <img src={meta.coverDataUrl} alt={meta.title} className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full flex items-center justify-center text-zinc-700">
+                <Disc3 className="w-9 h-9" />
+              </div>
+            )}
+          </div>
+
+          <div className="flex-1 min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-zinc-100 truncate">
+                {meta.title}
+              </h1>
+              {meta.version > 1 && (
+                <span className="px-1.5 py-0.5 rounded bg-[#18181c] border border-white/[0.09] font-mono text-[10px] text-zinc-300">
+                  v{meta.version}
+                </span>
+              )}
+            </div>
+
+            <div className="text-sm text-zinc-300">
+              {meta.artist}
+              {meta.album ? <span className="text-zinc-500"> · {meta.album}</span> : null}
+            </div>
+
+            {meta.description && (
+              <p className="text-xs text-zinc-400 leading-relaxed max-w-3xl">{meta.description}</p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 pt-1 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                {meta.authorPhoto ? (
+                  <img
+                    src={meta.authorPhoto}
+                    alt={meta.authorName}
+                    className="w-4 h-4 rounded-full object-cover border border-white/15"
+                  />
+                ) : (
+                  <span className="w-4 h-4 rounded-full bg-zinc-800 border border-white/15 flex items-center justify-center text-[9px] font-semibold text-zinc-300">
+                    {meta.authorName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
+                <span className="text-zinc-200 font-medium">{meta.authorName}</span>
+              </span>
+
+              <span className="px-2 py-0.5 rounded bg-[#09090b] border border-white/[0.08] text-[10px] text-zinc-300">
+                {meta.genre}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-[#09090b] border border-white/[0.08] text-[10px] font-mono text-zinc-300">
+                {meta.difficulty}
+              </span>
+              {meta.media?.songUrl && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 text-[10px] font-mono">
+                  <FileAudio className="w-2.5 h-2.5" />
+                  {meta.media.drumsUrl ? 'Stems OGG' : 'Áudio OGG'}
+                </span>
+              )}
+
+              <span className="text-zinc-700">·</span>
+
+              <span className="inline-flex items-center gap-1 font-mono text-zinc-200">
+                <Star className={`w-3.5 h-3.5 ${ratingCount > 0 ? 'text-amber-400 fill-amber-400' : 'text-zinc-600'}`} />
+                <span className="font-semibold">{ratingCount > 0 ? ratingAvg.toFixed(1) : '—'}</span>
+                <span className="text-zinc-500">({ratingCount})</span>
+              </span>
+
+              <span className="inline-flex items-center gap-1 font-mono text-zinc-400">
+                <MessageSquare className="w-3.5 h-3.5" />
+                {comments.length}
+              </span>
+
+              <span className="inline-flex items-center gap-1 font-mono text-zinc-400">
+                <Download className="w-3.5 h-3.5" />
+                {meta.downloads} {meta.downloads === 1 ? 'download' : 'downloads'}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Soft 3D Studio Preview (Watch Drums & Note Highway directly inside Community!) */}
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs text-zinc-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d2e]" />
+              <span>
+                Prévia interativa 3D — aperte <b className="text-zinc-200">Tocar</b> para ver a bateria e as notas aqui mesmo
+              </span>
+            </div>
+            {previewingVersion !== null && (
+              <div className="flex items-center gap-2 text-[11px] bg-amber-500/10 border border-amber-500/25 text-amber-300 px-2.5 py-1 rounded-md">
+                <span>Pré-visualizando versão v{previewingVersion}</span>
+                <button
+                  onClick={() => setPreviewingVersion(null)}
+                  className="underline hover:text-white font-medium"
+                >
+                  Voltar para v{meta.version}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {activePreviewProject ? (
+            <SoftStudioPlayer
+              project={activePreviewProject}
+              initialDifficulty={meta.difficulty}
+            />
+          ) : (
+            <div className="h-[380px] rounded-xl bg-[#111114] border border-white/[0.08] flex items-center justify-center gap-2 text-xs text-zinc-500">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Carregando prévia da bateria 3D...
+            </div>
+          )}
+        </section>
+
+        {/* Star Rating Bar */}
+        <section className="rounded-xl bg-[#111114] border border-white/[0.08] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1">
+              {[1, 2, 3, 4, 5].map((star) => {
+                const active = (hoverStar || myRating || Math.round(ratingAvg)) >= star;
+                return (
+                  <button
+                    key={star}
+                    type="button"
+                    disabled={ratingBusy}
+                    onMouseEnter={() => setHoverStar(star)}
+                    onMouseLeave={() => setHoverStar(0)}
+                    onClick={() => void handleRate(star)}
+                    className="p-0.5 transition hover:scale-110 disabled:opacity-40"
+                    title={user ? `Avaliar com ${star} estrela(s)` : 'Entre para avaliar'}
+                  >
+                    <Star
+                      className={`w-5 h-5 transition ${
+                        active ? 'text-amber-400 fill-amber-400' : 'text-zinc-600 hover:text-zinc-400'
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="text-xs">
+              <span className="font-mono font-semibold text-zinc-100">
+                {ratingCount > 0 ? ratingAvg.toFixed(1) : 'Sem notas ainda'}
+              </span>
+              {ratingCount > 0 && (
+                <span className="text-zinc-500 ml-1.5">
+                  ({ratingCount} {ratingCount === 1 ? 'avaliação' : 'avaliações'})
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="text-xs text-zinc-400">
+            {user ? (
+              myRating > 0 ? (
+                <span className="text-amber-300/90 font-medium">
+                  Sua nota: {myRating} ★ (clique nas estrelas para alterar)
+                </span>
+              ) : (
+                <span>Clique nas estrelas para avaliar esta partitura</span>
+              )
+            ) : (
+              <button
+                onClick={() => onRequireAuth('Entre na sua conta para avaliar e comentar.')}
+                className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-white underline underline-offset-2"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                Entre para avaliar
+              </button>
+            )}
+          </div>
+        </section>
+
+        {feedbackErr && (
+          <div className="rounded-md bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-300">
+            {feedbackErr}
+          </div>
+        )}
+        {feedbackOk && (
+          <div className="rounded-md bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 text-xs text-emerald-300">
+            {feedbackOk}
+          </div>
+        )}
+
+        {/* Comments & Version History Tabs */}
+        <section className="rounded-xl bg-[#111114] border border-white/[0.08] p-5 space-y-4">
+          <div className="border-b border-white/[0.07] flex items-center gap-6">
+            <button
+              onClick={() => setTab('comments')}
+              className={`flex items-center gap-1.5 pb-2.5 text-xs font-medium border-b-2 transition ${
+                tab === 'comments'
+                  ? 'border-zinc-100 text-zinc-100'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              Comentários ({comments.length})
+            </button>
+            <button
+              onClick={() => setTab('versions')}
+              className={`flex items-center gap-1.5 pb-2.5 text-xs font-medium border-b-2 transition ${
+                tab === 'versions'
+                  ? 'border-zinc-100 text-zinc-100'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              <History className="w-3.5 h-3.5" />
+              Histórico de Versões ({versions.length || meta.version})
+            </button>
+          </div>
+
+          {loadingLists ? (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-500">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Carregando...
+            </div>
+          ) : tab === 'comments' ? (
+            <div className="space-y-4">
+              {user ? (
+                <form onSubmit={handleSubmitComment} className="space-y-2">
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Escreva um comentário sobre a partitura, sincronia ou viradas (sem links ou palavrões)..."
+                    className="w-full px-3 py-2 rounded-lg bg-[#09090b] border border-white/[0.09] text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 focus:outline-none resize-none"
+                  />
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-500">
+                      <ShieldCheck className="w-3 h-3 text-emerald-500/80" />
+                      Moderação automática ativa · {commentText.length}/500
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={commentBusy || commentText.trim().length < 2}
+                      className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition disabled:opacity-35"
+                    >
+                      {commentBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      Comentar
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="rounded-lg bg-[#09090b] border border-white/[0.08] px-4 py-3 flex items-center justify-between gap-3">
+                  <span className="text-xs text-zinc-400">
+                    Entre na sua conta para comentar e avaliar esta música.
+                  </span>
+                  <button
+                    onClick={() => onRequireAuth('Entre na sua conta para comentar nesta música.')}
+                    className="px-3 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold shrink-0"
+                  >
+                    Entrar
+                  </button>
+                </div>
+              )}
+
+              {comments.length === 0 ? (
+                <div className="py-6 text-center text-xs text-zinc-500">
+                  Nenhum comentário ainda. Seja o primeiro a opinar!
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {comments.map((c) => {
+                    const canDelete = Boolean(user && (user.uid === c.authorUid || isOwner));
+                    return (
+                      <div
+                        key={c.id}
+                        className="rounded-lg bg-[#09090b] border border-white/[0.06] px-3.5 py-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {c.authorPhoto ? (
+                              <img
+                                src={c.authorPhoto}
+                                alt={c.authorName}
+                                className="w-5 h-5 rounded-full object-cover border border-white/10"
+                              />
+                            ) : (
+                              <div className="w-5 h-5 rounded-full bg-zinc-800 border border-white/10 flex items-center justify-center text-[9px] font-semibold text-zinc-300">
+                                {c.authorName.slice(0, 1).toUpperCase()}
+                              </div>
+                            )}
+                            <span className="text-xs font-medium text-zinc-200 truncate">{c.authorName}</span>
+                            {c.authorUid === meta.authorUid && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#ff4d2e]/15 text-[#ff6f55] text-[9px] font-semibold">
+                                Autor
+                              </span>
+                            )}
+                            <span className="text-[10px] text-zinc-600 font-mono">
+                              {formatDatePt(c.createdAtMs)}
+                            </span>
+                          </div>
+                          {canDelete && (
+                            <button
+                              onClick={() => void handleDeleteComment(c.id)}
+                              className="p-1 rounded text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                              title="Excluir comentário"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-300 leading-relaxed whitespace-pre-wrap break-words">
+                          {c.text}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="text-[11px] text-zinc-500 flex items-center gap-1.5">
+                <Lock className="w-3 h-3 text-zinc-400" />
+                Cada edição cria uma nova versão da partitura e detalhes — o áudio original (.ogg) é imutável.
+              </div>
+              {versions.length === 0 ? (
+                <div className="rounded-lg bg-[#09090b] border border-white/[0.06] px-4 py-3 text-xs text-zinc-400">
+                  v{meta.version} — Versão atual ({meta.noteCount} notas).
+                </div>
+              ) : (
+                versions.map((ver) => {
+                  const isCurrent = ver.version === meta.version;
+                  const isPreviewing = previewingVersion === ver.version;
+                  return (
+                    <div
+                      key={ver.id}
+                      className="rounded-lg bg-[#09090b] border border-white/[0.07] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-semibold text-zinc-100">v{ver.version}</span>
+                          {isCurrent && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 text-[9px] font-semibold">
+                              Atual
+                            </span>
+                          )}
+                          {isPreviewing && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 text-[9px] font-semibold">
+                              Na prévia 3D
+                            </span>
+                          )}
+                          <span className="text-[10px] font-mono text-zinc-500">
+                            {formatDatePt(ver.createdAtMs)}
+                          </span>
+                        </div>
+                        <div className="text-xs text-zinc-300">{ver.changelog}</div>
+                        <div className="text-[10px] font-mono text-zinc-500">
+                          {ver.noteCount} notas · {ver.difficulty}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={() => setPreviewingVersion(isCurrent ? null : ver.version)}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 transition"
+                        >
+                          <Play className="w-3 h-3 fill-current" />
+                          Prévia 3D
+                        </button>
+                        {isOwner && !isCurrent && (
+                          <button
+                            onClick={() => void handleRestoreVersion(ver.version)}
+                            disabled={restoringVersion !== null}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition disabled:opacity-40"
+                          >
+                            {restoringVersion === ver.version ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3 h-3" />
+                            )}
+                            Restaurar
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+};

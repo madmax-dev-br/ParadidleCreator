@@ -6,14 +6,15 @@ rules_version = '2';
 //
 // Architecture: Server-Mediated Write Lockdown (Cloud Functions v2 + Admin SDK)
 //   ALL community catalog mutations (`publishSong`, `updateSong`, `restoreSongVersion`,
-//   `deleteSong`, `recordDownload`, `rateSong`, `addComment`, `deleteComment`) run
-//   exclusively through Cloud Functions v2 using the Firebase Admin SDK, which enforces
-//   transactional sliding-window rate limits, per-account 50-song quotas, IP-hashed
-//   download deduplication, immutable version snapshots, comment moderation, and deep
-//   server-side payload/image validation. Direct client writes to `/songs` and ALL its
-//   subcollections (`chart`, `versions`, `ratings`, `comments`), as well as any client
-//   access to `/_rateLimits`, are unconditionally denied so server guardrails can never
-//   be bypassed.
+//   `deleteSong`, `recordDownload`, `rateSong`, `addComment`, `deleteComment`) and MCP
+//   API key operations (`createApiKey`, `revokeApiKey`, `mcp`) run exclusively through
+//   Cloud Functions v2 using the Firebase Admin SDK, which enforces transactional
+//   sliding-window rate limits, per-account 50-song quotas, IP-hashed download
+//   deduplication, immutable version snapshots, comment moderation, SHA-256 key hashing,
+//   and deep server-side payload/image validation. Direct client writes to `/songs` and
+//   ALL its subcollections (`chart`, `versions`, `ratings`, `comments`), as well as any
+//   client access to `/apiKeys` and `/_rateLimits`, are unconditionally denied so server
+//   guardrails can never be bypassed.
 //
 // Collection: songs
 // Document ID: {songId} (server-generated via Cloud Functions Admin SDK)
@@ -71,6 +72,13 @@ rules_version = '2';
 //   - displayName: string (required, 1..80 chars) - User's display name
 //   - photoURL: string (required, 0..500 chars) - Empty string or http(s) URL
 //   - updatedAt: timestamp (required, == request.time on create and update)
+//
+// Collection: apiKeys
+// Document ID: {keyHash} (SHA-256 hex hash of raw `ps_live_*` API key; never stores raw keys)
+// Client Access: Completely denied (`allow read, write: if false`) — Admin SDK only via
+//   Cloud Functions v2 (`createApiKey`, `revokeApiKey`, `mcp`).
+// Fields (written exclusively by Admin SDK):
+//   - uid, label, keyPrefix, scopes, revoked, usageCount, createdAt, lastUsedAt
 //
 // Collection: _rateLimits
 // Document ID: {bucketId} (server-managed sliding-window & dedup buckets with
@@ -195,6 +203,11 @@ service cloud.firestore {
       allow create: if isOwner(userId) && isValidUser(request.resource.data);
       allow update: if isOwner(userId) && isValidUser(request.resource.data);
       allow delete: if isOwner(userId);
+    }
+
+    // Server-only MCP API key hashes (`ps_live_*` SHA-256 hashes; Admin SDK only)
+    match /apiKeys/{keyHash} {
+      allow read, write: if false;
     }
 
     // Server-only transactional rate-limit & download deduplication state (Admin SDK only)

@@ -182,6 +182,18 @@ export interface RateSongResult {
   userRating: number;
 }
 
+export interface McpApiKeySummary {
+  id: string;
+  label: string;
+  keyPrefix: string;
+  scopes: string[];
+  usageCount: number;
+  createdAtMs: number;
+  lastUsedAtMs: number | null;
+}
+
+export const MCP_ENDPOINT_URL = 'https://southamerica-east1-paradiddle-studio.cloudfunctions.net/mcp';
+
 interface FirebaseFunctionsErrorShape {
   code?: string;
   message?: string;
@@ -694,6 +706,34 @@ const getUserQuotaFn = httpsCallable<Record<string, never>, UserPublishQuota>(
   functions,
   'getUserQuota',
 );
+const createApiKeyFn = httpsCallable<
+  { label?: string },
+  { rawKey: string; key: McpApiKeySummary }
+>(functions, 'createApiKey');
+const listApiKeysFn = httpsCallable<Record<string, never>, { keys: McpApiKeySummary[] }>(
+  functions,
+  'listApiKeys',
+);
+const revokeApiKeyFn = httpsCallable<{ keyId: string }, { ok: boolean }>(
+  functions,
+  'revokeApiKey',
+);
+
+export async function createMcpApiKey(
+  label: string,
+): Promise<{ rawKey: string; key: McpApiKeySummary }> {
+  const res = await createApiKeyFn({ label });
+  return res.data;
+}
+
+export async function listMcpApiKeys(): Promise<McpApiKeySummary[]> {
+  const res = await listApiKeysFn({});
+  return res.data.keys || [];
+}
+
+export async function revokeMcpApiKey(keyId: string): Promise<void> {
+  await revokeApiKeyFn({ keyId });
+}
 
 export async function fetchUserPublishQuota(): Promise<UserPublishQuota | null> {
   try {

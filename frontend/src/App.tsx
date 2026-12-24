@@ -9,6 +9,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Plug,
   Sliders,
   Upload,
   Users,
@@ -60,8 +61,9 @@ import { MySongsView } from './components/MySongsView';
 import { SongDetailModal } from './components/SongDetailModal';
 import { QuestAppLaunchModal } from './components/QuestAppLaunchModal';
 import { DesktopAppView } from './components/DesktopAppView';
+import { McpView } from './components/McpView';
 
-type AppRoute = 'community' | 'my-songs' | 'studio' | 'desktop';
+type AppRoute = 'community' | 'my-songs' | 'studio' | 'desktop' | 'mcp';
 
 function parseHashRoute(): { route: AppRoute; songId: string | null } {
   const raw = window.location.hash.replace(/^#\/?/, '').trim();
@@ -73,6 +75,9 @@ function parseHashRoute(): { route: AppRoute; songId: string | null } {
   }
   if (raw === 'desktop' || raw === 'quest' || raw === 'app') {
     return { route: 'desktop', songId: null };
+  }
+  if (raw === 'mcp' || raw === 'api' || raw === 'api-keys') {
+    return { route: 'mcp', songId: null };
   }
   if (raw.startsWith('studio/')) {
     const id = decodeURIComponent(raw.slice('studio/'.length).split('?')[0]);
@@ -954,6 +959,7 @@ export default function App() {
                 ['my-songs', 'Minhas Músicas', FileMusic],
                 ['studio', 'Studio 3D', Sliders],
                 ['desktop', 'App Quest 3', Laptop],
+                ['mcp', 'MCP / API', Plug],
               ] as const
             ).map(([id, label, Icon]) => (
               <button
@@ -1063,6 +1069,11 @@ export default function App() {
 
       {/* ROUTE 2: DESKTOP QUEST 3 APP DOWNLOAD & GUIDE */}
       {route === 'desktop' && <DesktopAppView />}
+
+      {/* ROUTE 2B: MCP SERVER & API KEYS (LOGGED-IN ONLY) */}
+      {route === 'mcp' && (
+        <McpView user={user} onRequireAuth={handleOpenAuthPrompt} />
+      )}
 
       {/* ROUTE 3: INTEGRATED 3D DRUM STUDIO */}
       {route === 'studio' && (

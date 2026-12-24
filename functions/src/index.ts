@@ -3,7 +3,13 @@ import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { setGlobalOptions } from 'firebase-functions/v2';
-import { CallableRequest, HttpsError, onCall } from 'firebase-functions/v2/https';
+import { CallableRequest, HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
+import {
+  createUserApiKey,
+  listUserApiKeys,
+  revokeUserApiKey,
+} from './apiKeys';
+import { handleMcpHttpRequest } from './mcpServer';
 import {
   enforceRateLimits,
   getHashedClientIp,
@@ -1075,3 +1081,86 @@ export const getUserQuota = onCall(CALLABLE_OPTS, async (request) => {
     nextPublishInSec: Math.max(hourly.retryAfterSec, daily.retryAfterSec),
   };
 });
+
+// ============================================================================
+// MCP API KEY MANAGEMENT (LOGGED-IN USERS ONLY) + REMOTE STREAMABLE HTTP MCP
+// ============================================================================
+
+/** Generate a new Paradiddle Studio MCP API key (`ps_live_...`). Returned ONCE! */
+export const createApiKey = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  await enforceRateLimits(db, [
+    {
+      bucketId: `key_u_1h_${uid}`,
+      maxRequests: 15,
+      windowMs: ONE_HOUR_MS,
+      cooldownMs: 3 * 1000,
+      actionLabel: 'gerar chaves de API',
+    },
+  ]);
+
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const { rawKey, summary } = await createUserApiKey(db, uid, payload.label);
+  return { rawKey, key: summary };
+});
+
+/** List active Paradiddle Studio MCP API keys for the signed-in user (never returns secrets) */
+export const listApiKeys = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  await enforceRateLimits(db, [
+    {
+      bucketId: `keylist_u_1m_${uid}`,
+      maxRequests: 60,
+      windowMs: ONE_MINUTE_MS,
+      actionLabel: 'listar chaves de API',
+    },
+  ]);
+
+  const keys = await listUserApiKeys(db, uid);
+  return { keys };
+});
+
+/** Revoke / delete an active MCP API key belonging to the signed-in user */
+export const revokeApiKey = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  await enforceRateLimits(db, [
+    {
+      bucketId: `keyrev_u_1h_${uid}`,
+      maxRequests: 30,
+      windowMs: ONE_HOUR_MS,
+      actionLabel: 'revogar chaves de API',
+    },
+  ]);
+
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  await revokeUserApiKey(db, uid, String(payload.keyId || ''));
+  return { ok: true };
+});
+
+/**
+ * Remote Paradiddle Studio MCP Server (Streamable HTTP JSON-RPC 2.0 + `/upload`).
+ * Strictly authenticated via Paradiddle Studio API Keys (`Authorization: Bearer ps_live_...`).
+ * Uses 1GiB memory & 120s timeout to transcode uploaded MP3/WAV audio to Paradiddle VR Ogg Vorbis.
+ */
+export const mcp = onRequest(
+  {
+    region: 'southamerica-east1',
+    memory: '1GiB',
+    timeoutSeconds: 120,
+    maxInstances: 10,
+    concurrency: 20,
+    invoker: 'public',
+  },
+  async (req, res) => {
+    await handleMcpHttpRequest(
+      {
+        db,
+        adminAuth,
+        adminStorage,
+        storageBucket: STORAGE_BUCKET,
+      },
+      req,
+      res,
+    );
+  },
+);

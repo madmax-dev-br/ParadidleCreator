@@ -29,6 +29,7 @@ import {
   extractFunctionError,
   listMyCommunitySongs,
   loadCommunitySongFull,
+  updateCommunitySong,
   updateMyProfile,
 } from '../firebase/communityService';
 import { ProjectData } from '../types/paradiddle';
@@ -83,6 +84,12 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileErr, setProfileErr] = useState<string | null>(null);
   const [profileOk, setProfileOk] = useState<string | null>(null);
+
+  // Quick cover crop & compression directly from song management list
+  const [songCoverCropTarget, setSongCoverCropTarget] = useState<{
+    song: CommunitySongMeta;
+    file: File;
+  } | null>(null);
 
   // Rich Delete Confirmation Dialog state
   const [deleteTarget, setDeleteTarget] = useState<CommunitySongMeta | null>(null);
@@ -197,6 +204,34 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
       setProfileErr(extractFunctionError(err, 'Erro ao atualizar perfil.').message);
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleConfirmSongCoverCrop = async (
+    compressedDataUrl: string,
+    info: { originalBytes: number; compressedBytes: number },
+  ) => {
+    if (!songCoverCropTarget) return;
+    const { song } = songCoverCropTarget;
+    try {
+      const res = await updateCommunitySong(song.id, {
+        coverDataUrl: compressedDataUrl,
+        changelog: 'Atualização da capa do álbum',
+      });
+      setSongs((prev) =>
+        prev.map((s) =>
+          s.id === song.id
+            ? { ...s, coverDataUrl: compressedDataUrl, version: res.version, updatedAtMs: Date.now() }
+            : s,
+        ),
+      );
+      setSongCoverCropTarget(null);
+      setProfileOk(
+        `Capa de "${song.title}" comprimida (${(info.compressedBytes / 1024).toFixed(1)} KB) e salva na versão v${res.version}!`,
+      );
+      onProfileUpdated();
+    } catch (err) {
+      throw new Error(extractFunctionError(err, 'Erro ao atualizar a capa da música.').message);
     }
   };
 
@@ -493,17 +528,36 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     {/* Left: Cover + Detailed Info */}
                     <div className="flex items-start gap-4 min-w-0">
-                      <div
-                        onClick={() => onOpenSongPage(song, 'comments')}
-                        className="w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden bg-[#09090b] border border-white/[0.08] shrink-0 cursor-pointer"
-                      >
-                        {song.coverDataUrl ? (
-                          <img src={song.coverDataUrl} alt={song.title} className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center text-zinc-700">
-                            <Disc3 className="w-7 h-7" />
-                          </div>
-                        )}
+                      <div className="relative group w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden bg-[#09090b] border border-white/[0.08] shrink-0">
+                        <div
+                          onClick={() => onOpenSongPage(song, 'comments')}
+                          className="w-full h-full cursor-pointer"
+                        >
+                          {song.coverDataUrl ? (
+                            <img src={song.coverDataUrl} alt={song.title} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-zinc-700">
+                              <Disc3 className="w-7 h-7" />
+                            </div>
+                          )}
+                        </div>
+                        <label
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute bottom-1 right-1 p-1.5 rounded-md bg-black/80 hover:bg-[#ff4d2e] border border-white/15 text-zinc-200 hover:text-white cursor-pointer transition"
+                          title="Trocar e recortar capa do álbum"
+                        >
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const picked = e.target.files?.[0];
+                              if (picked) setSongCoverCropTarget({ song, file: picked });
+                              e.target.value = '';
+                            }}
+                          />
+                          <Camera className="w-3 h-3" />
+                        </label>
                       </div>
 
                       <div className="min-w-0 space-y-1.5">
@@ -661,6 +715,26 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
         confirmLabel={avatarDirectSave ? 'Comprimir e salvar foto' : 'Aplicar foto'}
         onClose={() => setAvatarCropFile(null)}
         onConfirm={handleConfirmCroppedAvatar}
+      />
+
+      {/* Interactive Song Album Cover Crop & Compression Modal */}
+      <ImageCropModal
+        file={songCoverCropTarget?.file ?? null}
+        title={
+          songCoverCropTarget
+            ? `Editar capa — ${songCoverCropTarget.song.title}`
+            : 'Editar capa do álbum'
+        }
+        shape="square"
+        outputSize={400}
+        maxBytes={85 * 1024}
+        confirmLabel={
+          songCoverCropTarget
+            ? `Comprimir e salvar v${songCoverCropTarget.song.version + 1}`
+            : 'Comprimir e salvar capa'
+        }
+        onClose={() => setSongCoverCropTarget(null)}
+        onConfirm={handleConfirmSongCoverCrop}
       />
 
       {/* Rich Custom Delete Confirmation Modal */}

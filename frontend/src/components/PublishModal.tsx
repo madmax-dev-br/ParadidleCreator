@@ -76,6 +76,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [youtubeOffsetMs, setYoutubeOffsetMs] = useState(project.metadata.youtube_offset_ms || 0);
   const [coverDataUrl, setCoverDataUrl] = useState<string>('');
   const [coverCropFile, setCoverCropFile] = useState<File | null>(null);
+  const [coverSourceFile, setCoverSourceFile] = useState<File | null>(null);
+  const [coverCompressedBytes, setCoverCompressedBytes] = useState<number | null>(null);
   const [changelog, setChangelog] = useState<string>('');
   const [customEvents, setCustomEvents] = useState<DrumHit[] | null>(null);
   const [customChartLabel, setCustomChartLabel] = useState<string | null>(null);
@@ -131,6 +133,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       setCustomEvents(null);
       setCustomChartLabel(null);
       setCoverCropFile(null);
+      setCoverSourceFile(null);
+      setCoverCompressedBytes(null);
       setAttachedAudioFile(null);
       setAttachedMidiFile(null);
       setIncludeProjectAudio(true);
@@ -170,7 +174,23 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const handleCoverUpload = (file: File | null) => {
     if (!file) return;
     setError(null);
+    setCoverSourceFile(file);
     setCoverCropFile(file);
+  };
+
+  const handleReopenCoverCrop = async () => {
+    if (coverSourceFile) {
+      setCoverCropFile(coverSourceFile);
+      return;
+    }
+    if (!coverDataUrl) return;
+    try {
+      const resp = await fetch(coverDataUrl);
+      const blob = await resp.blob();
+      setCoverCropFile(new File([blob], 'capa.jpg', { type: blob.type || 'image/jpeg' }));
+    } catch {
+      // ignore
+    }
   };
 
   const handleChartFileUpload = async (file: File | null) => {
@@ -505,16 +525,52 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   )}
                   <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition flex flex-col items-center justify-center gap-1 text-[11px] text-white font-medium">
                     <ImagePlus className="w-5 h-5" />
-                    <span>{isEditing ? 'Trocar Capa' : 'Subir Capa'}</span>
+                    <span>{coverDataUrl ? 'Trocar Capa' : 'Subir Capa'}</span>
                   </div>
                 </label>
+
+                <div className="flex items-center gap-1.5 w-[156px]">
+                  <label className="flex-1 text-center px-2 py-1 rounded bg-[#18181c] hover:bg-[#222228] border border-white/[0.09] text-[10px] font-medium text-zinc-200 cursor-pointer transition">
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        handleCoverUpload(e.target.files?.[0] || null);
+                        e.target.value = '';
+                      }}
+                    />
+                    {coverDataUrl ? 'Trocar' : 'Subir foto'}
+                  </label>
+                  {coverDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => void handleReopenCoverCrop()}
+                      className="px-2 py-1 rounded bg-[#18181c] hover:bg-[#222228] border border-white/[0.09] text-[10px] font-medium text-zinc-300 transition"
+                      title="Abrir editor de recorte e zoom"
+                    >
+                      Recortar
+                    </button>
+                  )}
+                </div>
+
+                {coverCompressedBytes && (
+                  <div className="w-[156px] text-center text-[10px] font-mono text-emerald-400">
+                    Comprimida: {(coverCompressedBytes / 1024).toFixed(1)} KB
+                  </div>
+                )}
+
                 {coverDataUrl && (
                   <button
                     type="button"
-                    onClick={() => setCoverDataUrl('')}
-                    className="w-full text-[10px] text-zinc-500 hover:text-zinc-300"
+                    onClick={() => {
+                      setCoverDataUrl('');
+                      setCoverSourceFile(null);
+                      setCoverCompressedBytes(null);
+                    }}
+                    className="w-[156px] text-[10px] text-zinc-500 hover:text-zinc-300"
                   >
-                    Usar capa automática
+                    Usar disco padrão
                   </button>
                 )}
               </div>
@@ -882,8 +938,9 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         maxBytes={85 * 1024}
         confirmLabel="Aplicar capa comprimida"
         onClose={() => setCoverCropFile(null)}
-        onConfirm={(compressedDataUrl) => {
+        onConfirm={(compressedDataUrl, info) => {
           setCoverDataUrl(compressedDataUrl);
+          setCoverCompressedBytes(info.compressedBytes);
           setCoverCropFile(null);
         }}
       />

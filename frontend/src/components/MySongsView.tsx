@@ -25,7 +25,6 @@ import {
 import { auth, User } from '../firebase/config';
 import {
   CommunitySongMeta,
-  compressCoverImage,
   deleteCommunitySong,
   extractFunctionError,
   listMyCommunitySongs,
@@ -33,6 +32,7 @@ import {
   updateMyProfile,
 } from '../firebase/communityService';
 import { ProjectData } from '../types/paradiddle';
+import { ImageCropModal } from './ImageCropModal';
 
 interface MySongsViewProps {
   user: User | null;
@@ -77,6 +77,8 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
   const [nickDraft, setNickDraft] = useState('');
   const [avatarPreview, setAvatarPreview] = useState<string>('');
   const [pendingAvatarBase64, setPendingAvatarBase64] = useState<string | null>(null);
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
+  const [avatarDirectSave, setAvatarDirectSave] = useState(false);
   const [removePhotoFlag, setRemovePhotoFlag] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileErr, setProfileErr] = useState<string | null>(null);
@@ -116,18 +118,47 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
     }
   }, [user, user?.displayName, user?.photoURL]);
 
-  const handleAvatarFilePicked = async (file: File | null) => {
+  const handleAvatarFilePicked = (file: File | null, directSave: boolean) => {
     if (!file) return;
     setProfileErr(null);
-    try {
-      const compressed = await compressCoverImage(file, 320);
-      setAvatarPreview(compressed);
-      setPendingAvatarBase64(compressed);
-      setRemovePhotoFlag(false);
-      setEditingProfile(true);
-    } catch (err) {
-      setProfileErr(err instanceof Error ? err.message : 'Erro ao ler foto.');
+    setProfileOk(null);
+    setAvatarDirectSave(directSave);
+    setAvatarCropFile(file);
+  };
+
+  const handleConfirmCroppedAvatar = async (
+    compressedDataUrl: string,
+    info: { originalBytes: number; compressedBytes: number },
+  ) => {
+    if (avatarDirectSave) {
+      // User clicked their avatar directly -> save immediately to server!
+      try {
+        const res = await updateMyProfile({ avatarBase64: compressedDataUrl });
+        await auth.currentUser?.reload();
+        setAvatarPreview(res.photoURL || compressedDataUrl);
+        setPendingAvatarBase64(null);
+        setRemovePhotoFlag(false);
+        setAvatarCropFile(null);
+        setProfileOk(
+          `Foto comprimida (${(info.compressedBytes / 1024).toFixed(1)} KB) e salva com sucesso!`,
+        );
+        onProfileUpdated();
+        void loadMine();
+        return;
+      } catch (err) {
+        throw new Error(extractFunctionError(err, 'Erro ao enviar foto de perfil.').message);
+      }
     }
+
+    // User picked photo while editing profile -> keep compressed preview in form
+    setAvatarPreview(compressedDataUrl);
+    setPendingAvatarBase64(compressedDataUrl);
+    setRemovePhotoFlag(false);
+    setAvatarCropFile(null);
+    setEditingProfile(true);
+    setProfileOk(
+      `Foto recortada e comprimida (${(info.compressedBytes / 1024).toFixed(1)} KB). Clique em "Salvar perfil" para confirmar.`,
+    );
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -250,7 +281,10 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
                   type="file"
                   accept="image/png,image/jpeg,image/webp"
                   className="hidden"
-                  onChange={(e) => void handleAvatarFilePicked(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    handleAvatarFilePicked(e.target.files?.[0] || null, !editingProfile);
+                    e.target.value = '';
+                  }}
                 />
                 {avatarPreview ? (
                   <img src={avatarPreview} alt={displayNick} className="w-full h-full object-cover" />
@@ -339,7 +373,10 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
                       type="file"
                       accept="image/png,image/jpeg,image/webp"
                       className="hidden"
-                      onChange={(e) => void handleAvatarFilePicked(e.target.files?.[0] || null)}
+                      onChange={(e) => {
+                        handleAvatarFilePicked(e.target.files?.[0] || null, false);
+                        e.target.value = '';
+                      }}
                     />
                     <Camera className="w-3.5 h-3.5" />
                     {avatarPreview ? 'Trocar foto' : 'Enviar foto'}
@@ -613,6 +650,18 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
           </section>
         )}
       </div>
+
+      {/* Interactive Profile Photo Crop & Compression Modal */}
+      <ImageCropModal
+        file={avatarCropFile}
+        title="Editar foto de perfil"
+        shape="circle"
+        outputSize={256}
+        maxBytes={45 * 1024}
+        confirmLabel={avatarDirectSave ? 'Comprimir e salvar foto' : 'Aplicar foto'}
+        onClose={() => setAvatarCropFile(null)}
+        onConfirm={handleConfirmCroppedAvatar}
+      />
 
       {/* Rich Custom Delete Confirmation Modal */}
       {deleteTarget && (

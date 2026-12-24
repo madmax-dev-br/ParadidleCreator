@@ -18,7 +18,6 @@ import { DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
 import { User } from '../firebase/config';
 import {
   CommunitySongMeta,
-  compressCoverImage,
   extractFunctionError,
   fetchUserPublishQuota,
   generateCoverDataUrl,
@@ -28,6 +27,7 @@ import {
   updateCommunitySong,
   UserPublishQuota,
 } from '../firebase/communityService';
+import { ImageCropModal } from './ImageCropModal';
 import { parseMidiClient, parseRlrrClient } from '../utils/browserEngine';
 import {
   formatBytesCompact,
@@ -75,6 +75,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [youtubeUrl, setYoutubeUrl] = useState(project.metadata.youtube_url || '');
   const [youtubeOffsetMs, setYoutubeOffsetMs] = useState(project.metadata.youtube_offset_ms || 0);
   const [coverDataUrl, setCoverDataUrl] = useState<string>('');
+  const [coverCropFile, setCoverCropFile] = useState<File | null>(null);
   const [changelog, setChangelog] = useState<string>('');
   const [customEvents, setCustomEvents] = useState<DrumHit[] | null>(null);
   const [customChartLabel, setCustomChartLabel] = useState<string | null>(null);
@@ -129,6 +130,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       }
       setCustomEvents(null);
       setCustomChartLabel(null);
+      setCoverCropFile(null);
       setAttachedAudioFile(null);
       setAttachedMidiFile(null);
       setIncludeProjectAudio(true);
@@ -165,15 +167,10 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const eventsToPublish = customEvents ?? project.events;
   const previewCover = coverDataUrl || generateCoverDataUrl(title || 'Untitled', artist || 'Artist', bpm);
 
-  const handleCoverUpload = async (file: File | null) => {
+  const handleCoverUpload = (file: File | null) => {
     if (!file) return;
     setError(null);
-    try {
-      const compressed = await compressCoverImage(file, 400);
-      setCoverDataUrl(compressed);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao processar capa.');
-    }
+    setCoverCropFile(file);
   };
 
   const handleChartFileUpload = async (file: File | null) => {
@@ -498,7 +495,10 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     className="hidden"
-                    onChange={(e) => void handleCoverUpload(e.target.files?.[0] || null)}
+                    onChange={(e) => {
+                      handleCoverUpload(e.target.files?.[0] || null);
+                      e.target.value = '';
+                    }}
                   />
                   {previewCover && (
                     <img src={previewCover} alt="Capa do álbum" className="w-full h-full object-cover" />
@@ -874,6 +874,19 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           </form>
         )}
       </div>
+      <ImageCropModal
+        file={coverCropFile}
+        title="Editar capa do álbum"
+        shape="square"
+        outputSize={400}
+        maxBytes={85 * 1024}
+        confirmLabel="Aplicar capa comprimida"
+        onClose={() => setCoverCropFile(null)}
+        onConfirm={(compressedDataUrl) => {
+          setCoverDataUrl(compressedDataUrl);
+          setCoverCropFile(null);
+        }}
+      />
     </div>
   );
 };

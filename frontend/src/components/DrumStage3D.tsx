@@ -14,6 +14,18 @@ import {
   PlayScoreState,
 } from '../types/paradiddle';
 import { DRUM_PIECES, DRUM_PIECE_MAP } from '../utils/drumKitConfig';
+import {
+  buildDrummerSchedule,
+  DRUM_STRIKE_ANCHORS,
+  DrummerSchedule,
+  evaluateHandPose,
+  evaluateKickBeaterAngle,
+  EvaluatedStickPose,
+  HandSide,
+  ManualStrikeState,
+  STICK_BUTT_LEN,
+  STICK_TIP_LEN,
+} from '../utils/drummerKinematics';
 
 export interface DrumStage3DHandle {
   triggerHitVisual: (instrument: CanonicalDrumId, velocity: number, isUser?: boolean) => void;
@@ -62,13 +74,18 @@ interface ReceptorRig {
   flash: number;
 }
 
-interface StickState {
-  group: THREE.Group;
-  restPos: THREE.Vector3;
-  targetPos: THREE.Vector3;
-  currentPos: THREE.Vector3;
-  strikePhase: number;
-  anticipation: number;
+interface StickRig {
+  wristGroup: THREE.Group;
+  pivotGroup: THREE.Group;
+  blurMesh: THREE.Mesh;
+  blurMat: THREE.MeshBasicMaterial;
+  pose: EvaluatedStickPose;
+  smoothWrist: THREE.Vector3;
+  smoothAim: THREE.Vector3;
+  smoothPitch: number;
+  smoothYaw: number;
+  smoothRoll: number;
+  initialized: boolean;
 }
 
 interface PulseRing {
@@ -152,7 +169,25 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
     const receptorMapRef = useRef<Map<CanonicalDrumId, ReceptorRig>>(new Map());
     const strikeBarFlashRef = useRef(0);
     const strikeBarMatRef = useRef<THREE.MeshBasicMaterial | null>(null);
-    const sticksRef = useRef<{ left: StickState; right: StickState } | null>(null);
+    const sticksRef = useRef<{ left: StickRig; right: StickRig } | null>(null);
+    const drummerScheduleRef = useRef<DrummerSchedule>({
+      left: [],
+      right: [],
+      kickTimes: [],
+      kickVels: [],
+      handByEventId: new Map(),
+    });
+    const manualStrikesRef = useRef<{
+      left: ManualStrikeState | null;
+      right: ManualStrikeState | null;
+      lastHand: HandSide;
+      lastTime: number;
+    }>({
+      left: null,
+      right: null,
+      lastHand: 'left',
+      lastTime: -10,
+    });
     const pulsesRef = useRef<PulseRing[]>([]);
     const sparksRef = useRef<SparkParticle[]>([]);
     const sparkGeoRef = useRef<THREE.SphereGeometry | null>(null);
@@ -274,17 +309,35 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
         }
       }
 
-      // 3) Drumstick impact snap
-      const sticks = sticksRef.current;
-      if (sticks && spec.hand !== 'foot') {
-        const chosen = spec.hand === 'left' ? sticks.left : sticks.right;
-        chosen.targetPos.set(spec.pos3D[0], spec.pos3D[1] + 0.055, spec.pos3D[2] + 0.06);
-        chosen.strikePhase = 1.0;
-        chosen.anticipation = 0;
+      // 3) Interactive / Play-Mode manual drumstick strike (auto-alternates hands on fast taps!)
+      if (instrument !== 'kick') {
+        const ms = manualStrikesRef.current;
+        const nowSec = performance.now() / 1000;
+        const anc = DRUM_STRIKE_ANCHORS[instrument];
+        let hand: HandSide;
+        if (instrument === 'hihat' || instrument === 'hihat_open') {
+          hand = nowSec - ms.lastTime < 0.14 && ms.lastHand === 'right' ? 'left' : 'right';
+        } else if (instrument === 'snare' || instrument === 'tom1' || instrument === 'tom2') {
+          if (nowSec - ms.lastTime < 0.28) {
+            hand = ms.lastHand === 'right' ? 'left' : 'right';
+          } else {
+            hand = anc.leftCost <= anc.rightCost ? 'left' : 'right';
+          }
+        } else {
+          hand = anc.leftCost <= anc.rightCost ? 'left' : 'right';
+        }
+        ms[hand] = { instrument, velocity, triggeredAt: nowSec };
+        ms.lastHand = hand;
+        ms.lastTime = nowSec;
       }
     };
 
     useImperativeHandle(ref, () => ({ triggerHitVisual }));
+
+    // Recompute biomechanical left/right sticking schedule whenever events or muted lanes change
+    useEffect(() => {
+      drummerScheduleRef.current = buildDrummerSchedule(events, mutedLanes);
+    }, [events, mutedLanes]);
 
     useEffect(() => {
       const p = CAMERA_PRESETS[cameraPreset];
@@ -743,48 +796,108 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
 
       rigMapRef.current = rigMap;
 
-      // --- ANIMATED HICKORY DRUMSTICKS ---
-      const createDrumstick = (wrapHex: string) => {
-        const g = new THREE.Group();
-        const woodMat = new THREE.MeshStandardMaterial({ color: '#e6c79c', roughness: 0.42, metalness: 0.04 });
-        const gripMat = new THREE.MeshStandardMaterial({ color: wrapHex, roughness: 0.65 });
-        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.0085, 0.4, 10), woodMat);
-        shaft.rotation.x = Math.PI / 2;
-        shaft.position.z = 0.2;
-        g.add(shaft);
+      // --- SCULPTED 5A HICKORY DRUMSTICKS (WRIST/FULCRUM PIVOTED + WHIP MOTION TRAIL) ---
+      const createHickoryStick = (side: HandSide): StickRig => {
+        const wristGroup = new THREE.Group();
+        const pivotGroup = new THREE.Group();
+        pivotGroup.rotation.order = 'YXZ';
+        wristGroup.add(pivotGroup);
 
-        const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0092, 0.0092, 0.13, 10), gripMat);
-        grip.rotation.x = Math.PI / 2;
-        grip.position.z = 0.33;
-        g.add(grip);
+        // Lathed Vic Firth 5A profile along +Y (revolved, then rotated +90° X so tip extends to +Z = STICK_TIP_LEN)
+        const profile: THREE.Vector2[] = [
+          new THREE.Vector2(0.0, -STICK_BUTT_LEN),
+          new THREE.Vector2(0.0068, -STICK_BUTT_LEN + 0.003),
+          new THREE.Vector2(0.0094, -STICK_BUTT_LEN + 0.01),
+          new THREE.Vector2(0.0095, 0.025), // fulcrum zone
+          new THREE.Vector2(0.0091, 0.165), // start of taper
+          new THREE.Vector2(0.007, 0.248),
+          new THREE.Vector2(0.0049, 0.304), // slender neck
+          new THREE.Vector2(0.0076, 0.318), // acorn teardrop tip belly
+          new THREE.Vector2(0.0056, 0.329),
+          new THREE.Vector2(0.0, STICK_TIP_LEN),
+        ];
+        const woodGeo = new THREE.LatheGeometry(profile, 20);
+        woodGeo.rotateX(Math.PI / 2);
+        const woodMat = new THREE.MeshStandardMaterial({
+          color: '#f0d3a4',
+          roughness: 0.32,
+          metalness: 0.05,
+          emissive: new THREE.Color('#3b2814'),
+          emissiveIntensity: 0.18,
+        });
+        const stickMesh = new THREE.Mesh(woodGeo, woodMat);
+        stickMesh.castShadow = true;
+        pivotGroup.add(stickMesh);
 
-        const tip = new THREE.Mesh(
-          new THREE.SphereGeometry(0.0085, 10, 10),
-          new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.3 }),
-        );
-        tip.position.z = 0;
-        g.add(tip);
-        scene.add(g);
-        return g;
+        // Matte tactile grip wrap around butt/fulcrum (readable against dark studio floor)
+        const gripGeo = new THREE.CylinderGeometry(0.0102, 0.0102, 0.145, 18);
+        gripGeo.rotateX(Math.PI / 2);
+        const gripMat = new THREE.MeshStandardMaterial({
+          color: '#2e2e36',
+          roughness: 0.65,
+          metalness: 0.16,
+        });
+        const gripMesh = new THREE.Mesh(gripGeo, gripMat);
+        gripMesh.position.z = -0.058;
+        pivotGroup.add(gripMesh);
+
+        // Subtle brushed studio collar band marking the drummer's fulcrum pinch (R = vermilion, L = zinc)
+        const bandGeo = new THREE.CylinderGeometry(0.0106, 0.0106, 0.012, 18);
+        bandGeo.rotateX(Math.PI / 2);
+        const bandMat = new THREE.MeshStandardMaterial({
+          color: side === 'right' ? '#ff4d2e' : '#e4e4e7',
+          roughness: 0.3,
+          metalness: 0.45,
+          emissive: new THREE.Color(side === 'right' ? '#ff4d2e' : '#a1a1aa'),
+          emissiveIntensity: 0.25,
+        });
+        const bandMesh = new THREE.Mesh(bandGeo, bandMat);
+        bandMesh.position.z = 0.018;
+        pivotGroup.add(bandMesh);
+
+        // Subtle curved whip motion-blur fan trailing ABOVE the tip during fast downstrokes
+        const blurGeo = new THREE.RingGeometry(0.16, STICK_TIP_LEN, 14, 1, 0, 0.42);
+        // Rotate RingGeometry (in XY plane, starting at +X toward +Y) into YZ plane starting at +Z rising toward +Y
+        blurGeo.rotateY(-Math.PI / 2);
+        const blurMat = new THREE.MeshBasicMaterial({
+          color: '#f8e3be',
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const blurMesh = new THREE.Mesh(blurGeo, blurMat);
+        blurMesh.visible = false;
+        pivotGroup.add(blurMesh);
+
+        scene.add(wristGroup);
+
+        return {
+          wristGroup,
+          pivotGroup,
+          blurMesh,
+          blurMat,
+          pose: {
+            wristPos: new THREE.Vector3(),
+            aimPos: new THREE.Vector3(),
+            pitchUpRad: 0.22,
+            rollRad: 0,
+            yawSweepRad: 0,
+            whipIntensity: 0,
+          },
+          smoothWrist: new THREE.Vector3(side === 'left' ? -0.34 : 0.34, 0.94, 0.14),
+          smoothAim: new THREE.Vector3(side === 'left' ? -0.34 : -0.65, 0.88, -0.12),
+          smoothPitch: 0.22,
+          smoothYaw: 0,
+          smoothRoll: 0,
+          initialized: false,
+        };
       };
 
       sticksRef.current = {
-        left: {
-          group: createDrumstick('#27272a'),
-          restPos: new THREE.Vector3(-0.34, 0.94, 0.08),
-          targetPos: new THREE.Vector3(-0.34, 0.94, 0.08),
-          currentPos: new THREE.Vector3(-0.34, 0.94, 0.08),
-          strikePhase: 0,
-          anticipation: 0,
-        },
-        right: {
-          group: createDrumstick('#27272a'),
-          restPos: new THREE.Vector3(0.34, 0.96, 0.08),
-          targetPos: new THREE.Vector3(0.34, 0.96, 0.08),
-          currentPos: new THREE.Vector3(0.34, 0.96, 0.08),
-          strikePhase: 0,
-          anticipation: 0,
-        },
+        left: createHickoryStick('left'),
+        right: createHickoryStick('right'),
       };
 
       // --- GUITAR HERO / PARADIDDLE 3D NOTE HIGHWAY ---
@@ -1131,6 +1244,9 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
         });
 
         // Drum kit physics & head glow
+        const curTime = visualTimeRef.current;
+        const sched = drummerScheduleRef.current;
+
         rigMap.forEach((rig) => {
           rig.hitEnergy = Math.max(0, rig.hitEnergy * Math.exp(-dt * 13));
           rig.glowMaterial.emissiveIntensity = 0.03 + rig.hitEnergy * 1.45;
@@ -1141,7 +1257,14 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
             const s = 1 + rig.hitEnergy * 0.048;
             rig.group.scale.set(s, s, 1 - rig.hitEnergy * 0.035);
             if (rig.beaterPivot) {
-              rig.beaterPivot.rotation.x = 0.35 - Math.min(0.46, rig.hitEnergy * 0.58);
+              rig.beaterPivot.rotation.x = evaluateKickBeaterAngle(
+                sched.kickTimes,
+                sched.kickVels,
+                curTime,
+                isPlayingRef.current,
+                playModeRef.current,
+                rig.hitEnergy,
+              );
             }
           } else if (rig.id === 'hihat') {
             const targetOpen = rig.openTarget ?? 0;
@@ -1170,60 +1293,65 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
           }
         });
 
-        // Anticipated Drumstick Kinematics: pre-lift stick 130ms BEFORE impact so strike hits ON THE BEAT!
-        const curTime = visualTimeRef.current;
+        // Biomechanical Drummer Stick Kinematics (Crossed Hi-Hat, R-L-R-L Alternation, Moeller Whip & Rebound!)
         const evs = eventsRef.current;
         const muted = mutedLanesRef.current;
         const sticks = sticksRef.current;
+        const wallSec = now / 1000;
 
         if (sticks) {
-          sticks.left.group.visible = showSticksRef.current;
-          sticks.right.group.visible = showSticksRef.current;
+          sticks.left.wristGroup.visible = showSticksRef.current;
+          sticks.right.wristGroup.visible = showSticksRef.current;
 
           if (showSticksRef.current) {
-            // Find earliest upcoming left & right hand notes within 140ms
-            if (isPlayingRef.current && !playModeRef.current) {
-              let lo = 0;
-              let hi = evs.length;
-              while (lo < hi) {
-                const mid = (lo + hi) >> 1;
-                if (evs[mid].time < curTime) lo = mid + 1;
-                else hi = mid;
-              }
-              let foundL = false;
-              let foundR = false;
-              for (let i = lo; i < evs.length && i < lo + 12; i++) {
-                const ev = evs[i];
-                const d = ev.time - curTime;
-                if (d > 0.14) break;
-                if (muted.has(ev.instrument)) continue;
-                const sp = DRUM_PIECE_MAP[ev.instrument];
-                if (sp.hand === 'left' && !foundL) {
-                  foundL = true;
-                  sticks.left.targetPos.set(sp.pos3D[0], sp.pos3D[1] + 0.055, sp.pos3D[2] + 0.06);
-                  sticks.left.anticipation = Math.max(0, Math.min(1, d / 0.14));
-                } else if (sp.hand === 'right' && !foundR) {
-                  foundR = true;
-                  sticks.right.targetPos.set(sp.pos3D[0], sp.pos3D[1] + 0.055, sp.pos3D[2] + 0.06);
-                  sticks.right.anticipation = Math.max(0, Math.min(1, d / 0.14));
-                }
-              }
-            }
+            const posFollow = 1 - Math.exp(-dt * 42);
+            const rotFollow = 1 - Math.exp(-dt * 54);
 
             (['left', 'right'] as const).forEach((side) => {
               const st = sticks[side];
-              st.strikePhase = Math.max(0, st.strikePhase - dt * 9.5);
-              if (st.strikePhase < 0.04 && st.anticipation < 0.04) {
-                st.targetPos.lerp(st.restPos, 1 - Math.exp(-dt * 4.5));
+              const handSchedule = side === 'left' ? sched.left : sched.right;
+              const manual = manualStrikesRef.current[side];
+
+              evaluateHandPose(
+                side,
+                handSchedule,
+                curTime,
+                wallSec,
+                bpmRef.current,
+                isPlayingRef.current,
+                playModeRef.current,
+                manual,
+                st.pose,
+              );
+
+              if (!st.initialized) {
+                st.smoothWrist.copy(st.pose.wristPos);
+                st.smoothAim.copy(st.pose.aimPos);
+                st.smoothPitch = st.pose.pitchUpRad;
+                st.smoothYaw = st.pose.yawSweepRad;
+                st.smoothRoll = st.pose.rollRad;
+                st.initialized = true;
+              } else {
+                st.smoothWrist.lerp(st.pose.wristPos, posFollow);
+                st.smoothAim.lerp(st.pose.aimPos, posFollow);
+                st.smoothPitch += (st.pose.pitchUpRad - st.smoothPitch) * rotFollow;
+                st.smoothYaw += (st.pose.yawSweepRad - st.smoothYaw) * rotFollow;
+                st.smoothRoll += (st.pose.rollRad - st.smoothRoll) * rotFollow;
               }
-              st.anticipation = Math.max(0, st.anticipation - dt * 6);
-              st.currentPos.lerp(st.targetPos, 1 - Math.exp(-dt * 32));
-              // Raise tip before hit (anticipation), snap sharply down at impact (strikePhase === 1)
-              const liftY = st.anticipation * 0.12 + (1 - st.strikePhase) * (st.strikePhase > 0.05 ? 0.05 : 0);
-              st.group.position.set(st.currentPos.x, st.currentPos.y + liftY, st.currentPos.z);
-              const pitch = -0.22 - st.anticipation * 0.42 + st.strikePhase * 0.34;
-              const yaw = side === 'left' ? -0.34 : 0.34;
-              st.group.rotation.set(pitch, yaw, 0);
+
+              st.wristGroup.position.copy(st.smoothWrist);
+              st.wristGroup.lookAt(st.smoothAim);
+              // Negative local X swings +Z stick tip UP above drumhead; 0 = exact contact on surface!
+              st.pivotGroup.rotation.set(-st.smoothPitch, -st.smoothYaw, st.smoothRoll);
+
+              // Subtle whip motion-blur fan during fast high-velocity downstrokes
+              const whip = st.pose.whipIntensity;
+              if (whip > 0.08) {
+                st.blurMesh.visible = true;
+                st.blurMat.opacity = Math.min(0.28, whip * 0.28);
+              } else {
+                st.blurMesh.visible = false;
+              }
             });
           }
         }

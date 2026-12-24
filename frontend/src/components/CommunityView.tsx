@@ -33,7 +33,6 @@ import {
   buildRlrrJsonClient,
   buildZipBytesClient,
 } from '../utils/browserEngine';
-import { DEMO_PROJECTS } from '../utils/demoCharts';
 import { DifficultyName, ProjectData } from '../types/paradiddle';
 
 interface CommunityViewProps {
@@ -533,33 +532,6 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             )}
           </section>
         )}
-
-        {/* Built-in Official Grooves Strip (always available offline/instant test) */}
-        <section className="pt-4 border-t border-white/[0.07] space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Grooves de Treino Oficiais (Abertura Instantânea)
-            </h2>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {DEMO_PROJECTS.map((demo) => (
-              <button
-                key={demo.project_id}
-                onClick={() => onOpenInStudio(structuredClone(demo))}
-                className="flex items-center justify-between p-3.5 rounded-lg bg-[#111114] hover:bg-[#18181c] border border-white/[0.07] hover:border-white/[0.15] text-left transition"
-              >
-                <div className="min-w-0 pr-3">
-                  <div className="text-xs font-semibold text-zinc-100 truncate">{demo.metadata.title}</div>
-                  <div className="text-[11px] text-zinc-500 truncate mt-0.5">{demo.metadata.artist}</div>
-                </div>
-                <div className="text-right shrink-0">
-                  <div className="text-[11px] font-mono text-zinc-300">{demo.metadata.bpm} BPM</div>
-                  <div className="text-[10px] font-mono text-zinc-500">{demo.events.length} notas</div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
       </div>
     </div>
   );

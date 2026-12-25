@@ -191,6 +191,33 @@ export const DesktopAppView: React.FC = () => {
                   </div>
                 ))}
               </div>
+
+              {/* macOS Gatekeeper Quarantine Notice (Copyable 1-line unlock command) */}
+              <div className="rounded-xl bg-[#111114] border border-amber-500/20 px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs text-zinc-400 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <b className="text-zinc-200">Usando macOS?</b> Como o app é open-source (sem notarização paga da Apple), o macOS pode exibir o aviso <i>&ldquo;está danificado&rdquo;</i> ao baixar do navegador. Arraste para <b>Aplicativos</b> e rode uma vez no Terminal:
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyPath('mac-xattr', 'xattr -cr "/Applications/Paradiddle Studio Quest Sync.app"')
+                  }
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#09090b] hover:bg-[#18181c] border border-white/[0.1] font-mono text-[11px] text-zinc-200 shrink-0 self-start md:self-auto transition"
+                  title="Copiar comando para liberar no macOS"
+                >
+                  {copiedPath === 'mac-xattr' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                  )}
+                  <span className="truncate max-w-[300px] sm:max-w-none">
+                    xattr -cr &quot;/Applications/Paradiddle Studio Quest Sync.app&quot;
+                  </span>
+                </button>
+              </div>
             </section>
 
             {/* App Screenshots & Features Showcase */}

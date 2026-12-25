@@ -1,4 +1,4 @@
-name: Build Desktop Quest 3 Sync (Windows & macOS)
+name: Build Desktop Quest 2/3 Sync (Windows & macOS)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.2.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.2.0"
         type: string
 
 permissions:
@@ -63,6 +63,13 @@ jobs:
       - name: Package macOS ${{ matrix.arch }}
         working-directory: desktop
         run: npm run package:mac:${{ matrix.arch }}
+      - name: Ad-hoc sign and verify macOS bundle
+        working-directory: desktop
+        run: |
+          APP="dist/Paradiddle Studio Quest Sync-darwin-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app"
+          xattr -cr "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
       - name: Zip macOS app
         working-directory: desktop
         run: ditto -c -k --sequesterRsrc --keepParent "dist/Paradiddle Studio Quest Sync-darwin-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app" "Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}.zip"
@@ -82,7 +89,20 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: "Paradiddle Studio Quest 3 Sync (${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }})"
+          name: "Paradiddle Studio Quest 2 / 3 Sync (${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }})"
+          body: |
+            ### Paradiddle Studio Quest Sync (Meta Quest 2 / Quest 3 / Quest 3S & PCVR)
+
+            - Corrigida assinatura do bundle macOS (`codesign --force --deep --sign -` validado com `--strict`).
+            - Compatível com Meta Quest 2, Quest 3, Quest 3S e PCVR.
+
+            #### Nota para macOS (Gatekeeper)
+            Por ser um app gratuito e open-source sem certificado pago Apple Developer ID, o macOS pode marcar o `.zip` baixado com quarentena na 1ª abertura.
+            Após extrair e mover para **Aplicativos**, rode uma única vez no Terminal:
+            ```bash
+            xattr -cr "/Applications/Paradiddle Studio Quest Sync.app"
+            ```
+            Depois é só abrir normalmente!
           files: release-assets/**/*.zip
           draft: false
           prerelease: false

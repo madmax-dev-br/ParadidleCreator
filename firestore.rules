@@ -7,14 +7,16 @@ rules_version = '2';
 // Architecture: 100% Server-Mediated Write Lockdown (Cloud Functions v2 + Admin SDK)
 //   ALL Firestore mutations across the entire database — community catalog operations
 //   (`publishSong`, `updateSong`, `restoreSongVersion`, `deleteSong`, `recordDownload`,
-//   `rateSong`, `addComment`, `deleteComment`), user profile updates (`updateUserProfile`),
-//   and MCP API key operations (`createApiKey`, `revokeApiKey`, `mcp`) — run exclusively
-//   through Cloud Functions v2 using the Firebase Admin SDK. Server functions enforce
-//   transactional sliding-window rate limits, per-account 50-song quotas, IP-hashed
-//   download deduplication, immutable version snapshots, PT-BR/EN profanity & URL
-//   moderation, Cloud Vision SafeSearch + WebP avatar processing, SHA-256 API key
-//   hashing, and deep payload validation. Direct client writes are unconditionally
-//   denied on EVERY collection so server guardrails and moderation can never be bypassed.
+//   `rateSong`, `addComment`, `deleteComment`, `reportSong`), user profile updates
+//   (`updateUserProfile`), and MCP API key operations (`createApiKey`, `revokeApiKey`,
+//   `mcp`) — run exclusively through Cloud Functions v2 using the Firebase Admin SDK.
+//   Server functions enforce transactional sliding-window rate limits, per-account
+//   50-song quotas, IP-hashed download & report deduplication, immutable version
+//   snapshots, PT-BR/EN profanity & URL moderation, Cloud Vision SafeSearch + WebP
+//   avatar processing, SHA-256 API key hashing, and deep payload validation. Direct
+//   client writes are unconditionally denied on EVERY collection (and all client reads
+//   are denied on `/reports`, `/apiKeys`, and `/_rateLimits`) so server guardrails and
+//   moderation can never be bypassed.
 //
 // Collection: songs
 // Document ID: {songId} (server-generated via Cloud Functions Admin SDK)
@@ -74,6 +76,16 @@ rules_version = '2';
 //   SafeSearch + WebP avatar processing.
 // Fields (written exclusively by Admin SDK):
 //   - displayName, photoURL, updatedAt
+//
+// Collection: reports
+// Document ID: {reportId} (`{songId}_{reporterUid}`, server-generated via `reportSong`)
+// Client Access: Completely denied (`allow read, write: if false`) — Admin SDK only.
+//   Contains private moderation metadata (`reporterUid`, `reporterName`, `ipHash`);
+//   denying all client access prevents leaking reporter identities/reports or bypassing
+//   server-side report rate limits and deduplication.
+// Fields (written exclusively by Admin SDK):
+//   - songId, songTitle, songArtist, songAuthorUid, reporterUid, reporterName,
+//     reason, details, status, ipHash, createdAt
 //
 // Collection: apiKeys
 // Document ID: {keyHash} (SHA-256 hex hash of raw `ps_live_*` API key; never stores raw keys)
@@ -165,6 +177,11 @@ service cloud.firestore {
       // Cloud Function (Admin SDK) so profanity/URL moderation & SafeSearch avatar checks
       // can never be bypassed.
       allow create, update, delete: if false;
+    }
+
+    // Server-only moderation reports (`{songId}_{reporterUid}`; Admin SDK only via reportSong)
+    match /reports/{reportId} {
+      allow read, write: if false;
     }
 
     // Server-only MCP API key hashes (`ps_live_*` SHA-256 hashes; Admin SDK only)

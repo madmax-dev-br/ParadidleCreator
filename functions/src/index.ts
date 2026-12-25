@@ -87,6 +87,18 @@ const COMMENT_IP_HOURLY_LIMIT = 30;
 const COMMENT_DEDUP_TTL_MS = 5 * 60 * 1000; // 5 min duplicate-comment guard
 const DELETE_COMMENT_HOURLY_LIMIT = 30;
 
+const REPORT_COOLDOWN_MS = 15 * 1000; // 15s between song reports
+const REPORT_HOURLY_LIMIT = 10;
+const REPORT_IP_HOURLY_LIMIT = 20;
+const ALLOWED_REPORT_REASONS = new Set([
+  'inappropriate_content',
+  'copyright',
+  'spam_or_fake',
+  'wrong_audio',
+  'harassment',
+  'other',
+]);
+
 const DOWNLOAD_IP_BURST_LIMIT = 30; // per minute per IP
 const DOWNLOAD_DEDUP_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours per IP per song
 
@@ -981,6 +993,98 @@ export const deleteComment = onCall(CALLABLE_OPTS, async (request) => {
   });
 
   return { ok: true, commentId };
+});
+
+/**
+ * Report a community song for moderation review (AUTHENTICATED ONLY, rate-limited, 1 report/user/song).
+ * Stored in server-only `/reports/{songId}_{uid}` collection (Admin SDK only; never publicly readable).
+ */
+export const reportSong = onCall(CALLABLE_OPTS, async (request) => {
+  const uid = requireAuth(request);
+  const ipHash = getHashedClientIp(request.rawRequest);
+  const payload = (request.data ?? {}) as Record<string, unknown>;
+  const songId = validateSongId(payload.songId);
+
+  const rawReason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+  if (!ALLOWED_REPORT_REASONS.has(rawReason)) {
+    throw new HttpsError('invalid-argument', 'Selecione um motivo válido para a denúncia.');
+  }
+
+  const rawDetails = typeof payload.details === 'string' ? payload.details : '';
+  const cleanDetails = rawDetails
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim();
+
+  if (cleanDetails.length > 400) {
+    throw new HttpsError('invalid-argument', 'Os detalhes da denúncia devem ter no máximo 400 caracteres.');
+  }
+  if (rawReason === 'other' && cleanDetails.length < 5) {
+    throw new HttpsError(
+      'invalid-argument',
+      'Descreva brevemente o motivo da denúncia (mínimo de 5 caracteres).',
+    );
+  }
+
+  await enforceRateLimits(db, [
+    {
+      bucketId: `rep_u_1h_${uid}`,
+      maxRequests: REPORT_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      cooldownMs: REPORT_COOLDOWN_MS,
+      actionLabel: 'denunciar músicas',
+    },
+    {
+      bucketId: `rep_ip_1h_${ipHash}`,
+      maxRequests: REPORT_IP_HOURLY_LIMIT,
+      windowMs: ONE_HOUR_MS,
+      actionLabel: 'enviar denúncias a partir desta rede',
+    },
+  ]);
+
+  const { authorName: reporterName } = await resolveAuthorProfile(
+    uid,
+    request.auth?.token as Record<string, unknown> | undefined,
+  );
+
+  const songRef = db.collection('songs').doc(songId);
+  const reportId = `${songId}_${uid}`;
+  const reportRef = db.collection('reports').doc(reportId);
+
+  await db.runTransaction(async (tx) => {
+    const [songSnap, reportSnap] = await Promise.all([tx.get(songRef), tx.get(reportRef)]);
+    if (!songSnap.exists) {
+      throw new HttpsError('not-found', 'Música não encontrada.');
+    }
+    const songData = songSnap.data() as Record<string, unknown>;
+    if (songData.authorUid === uid) {
+      throw new HttpsError(
+        'failed-precondition',
+        'Você não pode denunciar sua própria música. Você pode editá-la ou excluí-la no seu perfil.',
+      );
+    }
+    if (reportSnap.exists) {
+      throw new HttpsError(
+        'already-exists',
+        'Você já enviou uma denúncia para esta música.',
+      );
+    }
+
+    tx.set(reportRef, {
+      songId,
+      songTitle: String(songData.title || ''),
+      songArtist: String(songData.artist || ''),
+      songAuthorUid: String(songData.authorUid || ''),
+      reporterUid: uid,
+      reporterName,
+      reason: rawReason,
+      details: cleanDetails,
+      status: 'open',
+      ipHash,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  return { ok: true, reportId };
 });
 
 /**

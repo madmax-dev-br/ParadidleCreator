@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   Disc3,
   Download,
   FileAudio,
+  Flag,
   History,
   Loader2,
   Lock,
@@ -31,8 +33,11 @@ import {
   listSongVersions,
   loadCommunitySongFull,
   rateCommunitySong,
+  reportCommunitySong,
   restoreCommunitySongVersion,
+  SONG_REPORT_REASONS,
   SongComment,
+  SongReportReason,
   SongVersionSnapshot,
   versionSnapshotToProject,
 } from '../firebase/communityService';
@@ -102,12 +107,31 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
   const [commentBusy, setCommentBusy] = useState(false);
   const [restoreConfirmTarget, setRestoreConfirmTarget] = useState<SongVersionSnapshot | null>(null);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportReason, setReportReason] = useState<SongReportReason>('inappropriate_content');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportErr, setReportErr] = useState<string | null>(null);
+  const [reportSubmitted, setReportSubmitted] = useState(false);
+  const [alreadyReported, setAlreadyReported] = useState(false);
   const [feedbackErr, setFeedbackErr] = useState<string | null>(null);
   const [feedbackOk, setFeedbackOk] = useState<string | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, songId]);
+
+  useEffect(() => {
+    if (!user) {
+      setAlreadyReported(false);
+      return;
+    }
+    try {
+      setAlreadyReported(window.localStorage.getItem(`ps_reported_${user.uid}_${songId}`) === '1');
+    } catch {
+      setAlreadyReported(false);
+    }
+  }, [user, songId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -260,6 +284,52 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
     }
   };
 
+  const handleOpenReportModal = () => {
+    if (!user) {
+      onRequireAuth('Entre com Google ou e-mail para denunciar esta música.');
+      return;
+    }
+    setReportReason('inappropriate_content');
+    setReportDetails('');
+    setReportErr(null);
+    setReportSubmitted(false);
+    setReportModalOpen(true);
+  };
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!meta || !user) return;
+    if (reportReason === 'other' && reportDetails.trim().length < 5) {
+      setReportErr('Descreva brevemente o motivo da denúncia (mínimo de 5 caracteres).');
+      return;
+    }
+    setReportBusy(true);
+    setReportErr(null);
+    try {
+      await reportCommunitySong(meta.id, reportReason, reportDetails.trim());
+      setReportSubmitted(true);
+      setAlreadyReported(true);
+      try {
+        window.localStorage.setItem(`ps_reported_${user.uid}_${meta.id}`, '1');
+      } catch {
+        // ignore storage errors
+      }
+    } catch (err) {
+      const parsed = extractFunctionError(err, 'Não foi possível enviar a denúncia.');
+      if (parsed.message.toLowerCase().includes('já enviou uma denúncia')) {
+        setAlreadyReported(true);
+        try {
+          window.localStorage.setItem(`ps_reported_${user.uid}_${meta.id}`, '1');
+        } catch {
+          // ignore
+        }
+      }
+      setReportErr(parsed.message);
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
   if (loadingSong && !meta) {
     return (
       <div className="flex-1 overflow-y-auto bg-[#09090b] flex items-center justify-center p-12 text-zinc-500 gap-2">
@@ -335,6 +405,23 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
               >
                 <Pencil className="w-3.5 h-3.5" />
                 Editar detalhes
+              </button>
+            )}
+
+            {!isOwner && (
+              <button
+                type="button"
+                onClick={handleOpenReportModal}
+                disabled={alreadyReported}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition ${
+                  alreadyReported
+                    ? 'bg-[#111114] border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                    : 'bg-[#18181c] hover:bg-rose-500/15 border-white/[0.1] hover:border-rose-500/35 text-zinc-400 hover:text-rose-300'
+                }`}
+                title={alreadyReported ? 'Você já denunciou esta música' : 'Denunciar música imprópria, spam ou com problema'}
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span>{alreadyReported ? 'Denunciada' : 'Denunciar'}</span>
               </button>
             )}
 
@@ -842,6 +929,146 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
                 {restoringVersion !== null ? 'Restaurando...' : `Restaurar v${restoreConfirmTarget.version}`}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Report Song Modal */}
+      {reportModalOpen && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (!reportBusy) setReportModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-[#111114] border border-white/[0.11] rounded-xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-white/[0.07] flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 shrink-0">
+                  <Flag className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    Denunciar música
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                    {meta.title} · {meta.artist}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={reportBusy}
+                onClick={() => setReportModalOpen(false)}
+                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {reportSubmitted ? (
+              <div className="p-6 text-center space-y-4">
+                <div className="w-11 h-11 rounded-full bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center mx-auto">
+                  <Check className="w-5 h-5 text-emerald-400" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-semibold text-zinc-100">Denúncia enviada</h4>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    Recebemos sua denúncia para análise da moderação. Obrigado por ajudar a manter a comunidade do Paradiddle Studio segura.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReportModalOpen(false)}
+                  className="px-4 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition"
+                >
+                  Fechar
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmitReport} className="p-5 space-y-4">
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] uppercase tracking-wider text-zinc-500">
+                    Selecione o motivo
+                  </label>
+                  <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
+                    {SONG_REPORT_REASONS.map((item) => {
+                      const active = reportReason === item.id;
+                      return (
+                        <label
+                          key={item.id}
+                          className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition ${
+                            active
+                              ? 'bg-rose-500/10 border-rose-500/40'
+                              : 'bg-[#09090b] border-white/[0.08] hover:border-white/[0.16]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="song-report-reason"
+                            value={item.id}
+                            checked={active}
+                            onChange={() => setReportReason(item.id)}
+                            className="mt-0.5 accent-rose-500"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-zinc-100">{item.label}</div>
+                            <div className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+                              {item.description}
+                            </div>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                    <span>
+                      Detalhes adicionais {reportReason === 'other' ? '(obrigatório)' : '(opcional)'}
+                    </span>
+                    <span className="font-mono">{reportDetails.length}/400</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    maxLength={400}
+                    value={reportDetails}
+                    onChange={(e) => setReportDetails(e.target.value)}
+                    placeholder="Explique brevemente o que há de errado nesta música..."
+                    className="w-full px-3 py-2 rounded-md bg-[#09090b] border border-white/[0.09] text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-white/30 focus:outline-none resize-none"
+                  />
+                </div>
+
+                {reportErr && (
+                  <div className="rounded-md bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
+                    {reportErr}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.07]">
+                  <button
+                    type="button"
+                    disabled={reportBusy}
+                    onClick={() => setReportModalOpen(false)}
+                    className="px-3.5 py-1.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={reportBusy || (reportReason === 'other' && reportDetails.trim().length < 5)}
+                    className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition disabled:opacity-40"
+                  >
+                    {reportBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Flag className="w-3.5 h-3.5" />}
+                    {reportBusy ? 'Enviando...' : 'Enviar denúncia'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

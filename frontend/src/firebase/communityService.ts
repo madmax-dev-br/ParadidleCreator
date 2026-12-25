@@ -209,6 +209,51 @@ export interface RateSongResult {
   userRating: number;
 }
 
+export type SongReportReason =
+  | 'inappropriate_content'
+  | 'copyright'
+  | 'spam_or_fake'
+  | 'wrong_audio'
+  | 'harassment'
+  | 'other';
+
+export const SONG_REPORT_REASONS: Array<{
+  id: SongReportReason;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'inappropriate_content',
+    label: 'Conteúdo impróprio ou ofensivo',
+    description: 'Capa sexual, violenta, ilegal ou texto com palavrões/conteúdo inadequado.',
+  },
+  {
+    id: 'copyright',
+    label: 'Violação de direitos autorais (DMCA)',
+    description: 'Uso indevido de material protegido ou solicitação de remoção.',
+  },
+  {
+    id: 'spam_or_fake',
+    label: 'Spam, faixa vazia ou partitura falsa',
+    description: 'Música duplicada, notas aleatórias ou envio apenas para spam.',
+  },
+  {
+    id: 'wrong_audio',
+    label: 'Áudio errado, corrompido ou dessincronizado',
+    description: 'O áudio não corresponde à música anunciada ou está quebrado.',
+  },
+  {
+    id: 'harassment',
+    label: 'Assédio, discurso de ódio ou links maliciosos',
+    description: 'Ataques pessoais, golpes ou tentativas de redirecionar para sites externos.',
+  },
+  {
+    id: 'other',
+    label: 'Outro motivo',
+    description: 'Descreva abaixo o problema encontrado nesta publicação.',
+  },
+];
+
 export interface McpApiKeySummary {
   id: string;
   label: string;
@@ -734,6 +779,10 @@ const deleteCommentFn = httpsCallable<
   { songId: string; commentId: string },
   { ok: boolean; commentId: string }
 >(functions, 'deleteComment');
+const reportSongFn = httpsCallable<
+  { songId: string; reason: SongReportReason; details: string },
+  { ok: boolean; reportId: string }
+>(functions, 'reportSong');
 const recordDownloadFn = httpsCallable<{ songId: string }, RecordDownloadResult>(
   functions,
   'recordDownload',
@@ -1042,6 +1091,15 @@ export async function addSongComment(songId: string, text: string): Promise<Song
 
 export async function deleteSongComment(songId: string, commentId: string): Promise<void> {
   await deleteCommentFn({ songId, commentId });
+}
+
+export async function reportCommunitySong(
+  songId: string,
+  reason: SongReportReason,
+  details: string,
+): Promise<{ ok: boolean; reportId: string }> {
+  const res = await reportSongFn({ songId, reason, details });
+  return res.data;
 }
 
 export async function incrementSongDownloads(songId: string): Promise<RecordDownloadResult | null> {

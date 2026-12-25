@@ -40,45 +40,43 @@ jobs:
           path: desktop/Paradiddle-Studio-Quest-Sync-win32-x64.zip
 
   build-mac:
-    name: macOS ${{ matrix.arch }} (Rust Native)
+    name: macOS arm64 & x64 (Rust Native)
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            target: aarch64-apple-darwin
-          - arch: x64
-            target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-      - name: Build native Rust macOS ${{ matrix.arch }} binary
-        working-directory: desktop
-        run: cargo build --release --target ${{ matrix.target }}
-      - name: Assemble, sign, and verify macOS .app bundle
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build, sign, verify, and package macOS arm64 & x64 .app bundles
         working-directory: desktop
         run: |
-          APP="dist/mac-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app"
-          rm -rf "$APP"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp "target/${{ matrix.target }}/release/paradiddle-quest-sync" "$APP/Contents/MacOS/paradiddle-quest-sync"
-          chmod +x "$APP/Contents/MacOS/paradiddle-quest-sync"
-          cp "assets/Info.plist" "$APP/Contents/Info.plist"
-          cp "assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-          xattr -cr "$APP"
-          codesign --force --deep --sign - "$APP"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          ls -lh "$APP/Contents/MacOS/paradiddle-quest-sync"
-      - name: Zip macOS .app bundle
-        working-directory: desktop
-        run: ditto -c -k --sequesterRsrc --keepParent "dist/mac-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app" "Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}.zip"
+          set -euo pipefail
+          for pair in "arm64:aarch64-apple-darwin" "x64:x86_64-apple-darwin"; do
+            ARCH="${pair%%:*}"
+            TARGET="${pair##*:}"
+            echo "=== Building macOS $ARCH ($TARGET) ==="
+            cargo build --release --target "$TARGET"
+            APP="dist/mac-${ARCH}/Paradiddle Studio Quest Sync.app"
+            rm -rf "$APP"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+            cp "target/${TARGET}/release/paradiddle-quest-sync" "$APP/Contents/MacOS/paradiddle-quest-sync"
+            chmod +x "$APP/Contents/MacOS/paradiddle-quest-sync"
+            cp "assets/Info.plist" "$APP/Contents/Info.plist"
+            cp "assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+            xattr -cr "$APP"
+            codesign --force --deep --sign - "$APP"
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            ls -lh "$APP/Contents/MacOS/paradiddle-quest-sync"
+            ditto -c -k --sequesterRsrc --keepParent "$APP" "Paradiddle-Studio-Quest-Sync-mac-${ARCH}.zip"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}
-          path: desktop/Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}.zip
+          name: Paradiddle-Studio-Quest-Sync-mac-arm64
+          path: desktop/Paradiddle-Studio-Quest-Sync-mac-arm64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paradiddle-Studio-Quest-Sync-mac-x64
+          path: desktop/Paradiddle-Studio-Quest-Sync-mac-x64.zip
 
   publish-release:
     name: Publish GitHub Release
@@ -95,7 +93,7 @@ jobs:
           body: |
             ### Paradiddle Studio Quest Sync — 100% Nativo em Rust (Zero Electron)
 
-            - **Reescrito do zero em Rust nativo** (`eframe`/`egui` + `rustls` + `zip` + `image`), sem Electron e sem Chromium: binário ultraleve (~6–9 MB), abertura instantânea e consumo mínimo de RAM.
+            - **Reescrito do zero em Rust nativo** (`eframe`/`egui` + `rustls` + `zip` + `image`), sem Electron e sem Chromium: binário ultraleve (~5 MB), abertura instantânea e consumo mínimo de RAM.
             - Compatível com **Meta Quest 2, Quest 3, Quest 3S e PCVR** (`Documents/Paradiddle/Songs`).
             - Bundle macOS assinado corretamente (`codesign --force --deep --sign -` validado com `--strict`).
 

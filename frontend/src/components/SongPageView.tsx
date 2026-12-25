@@ -446,7 +446,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
             <div className="flex items-center gap-2 text-xs text-zinc-400">
               <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d2e]" />
               <span>
-                Prévia 3D + Partitura — aperte <b className="text-zinc-200">Tocar</b> para acompanhar a bateria 3D e a partitura sincronizada em tempo real
+                Alterne entre <b className="text-zinc-200">Bateria Virtual</b> e <b className="text-zinc-200">Partitura</b> e aperte <b className="text-zinc-200">Tocar</b> para acompanhar em tempo real
               </span>
             </div>
             {previewingVersion !== null && (

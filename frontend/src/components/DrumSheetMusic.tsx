@@ -33,6 +33,8 @@ interface DrumSheetMusicProps {
   isPlaying: boolean;
   /** 'editor' = horizontal scrolling editable staff inside Studio; 'sheet' = multi-row score inside Song Details */
   variant: 'editor' | 'sheet';
+  /** When embedded inside a tabbed card container, fills height cleanly without duplicate outer borders */
+  embedded?: boolean;
   onSeek: (time: number) => void;
   /** Optional left-side toolbar switcher (e.g. Sequenciador | Partitura in Studio) */
   toolbarPrefix?: React.ReactNode;
@@ -835,6 +837,7 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
   currentTimeRef,
   isPlaying,
   variant,
+  embedded = false,
   onSeek,
   toolbarPrefix,
   selectedNoteId = null,
@@ -846,7 +849,7 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
 }) => {
   const [paperMode, setPaperMode] = useState(false);
   const [colorizePieces, setColorizePieces] = useState(true);
-  const [showLegend, setShowLegend] = useState(variant === 'sheet');
+  const [showLegend, setShowLegend] = useState(variant === 'sheet' && !embedded);
   const [layoutMode, setLayoutMode] = useState<'horizontal' | 'page'>(
     variant === 'editor' ? 'horizontal' : 'page',
   );
@@ -857,6 +860,7 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
+  const pageScrollRef = useRef<HTMLDivElement | null>(null);
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
   const pagePlayheadRef = useRef<HTMLDivElement | null>(null);
   const printHostRef = useRef<HTMLDivElement | null>(null);
@@ -934,9 +938,21 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
         const usable = barW - BEAT_PAD_LEFT - BEAT_PAD_RIGHT;
         const svgX = CLEF_WIDTH + colIdx * barW + BEAT_PAD_LEFT + frac * usable;
         const svgY = rowIdx * SYSTEM_HEIGHT;
+        const pxY = svgY * scale;
+        const rowH = SYSTEM_HEIGHT * scale;
 
-        pagePlayheadRef.current.style.transform = `translate(${svgX * scale}px, ${svgY * scale}px)`;
-        pagePlayheadRef.current.style.height = `${SYSTEM_HEIGHT * scale}px`;
+        pagePlayheadRef.current.style.transform = `translate(${svgX * scale}px, ${pxY}px)`;
+        pagePlayheadRef.current.style.height = `${rowH}px`;
+
+        if (isPlaying && autoFollow && pageScrollRef.current) {
+          const sc = pageScrollRef.current;
+          const viewH = sc.clientHeight;
+          const topBound = sc.scrollTop + 16;
+          const botBound = sc.scrollTop + viewH - rowH - 16;
+          if (pxY < topBound || pxY > botBound) {
+            sc.scrollTop = Math.max(0, pxY - viewH * 0.22);
+          }
+        }
       }
 
       raf = requestAnimationFrame(tick);
@@ -1063,9 +1079,11 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
   return (
     <div
       className={`flex flex-col select-none ${
-        variant === 'editor'
-          ? 'h-full bg-[#09090b] border-t border-white/[0.08]'
-          : 'rounded-xl bg-[#111114] border border-white/[0.09] overflow-hidden'
+        embedded
+          ? 'h-full bg-[#09090b] overflow-hidden'
+          : variant === 'editor'
+            ? 'h-full bg-[#09090b] border-t border-white/[0.08]'
+            : 'rounded-xl bg-[#111114] border border-white/[0.09] overflow-hidden'
       }`}
     >
       {/* Toolbar */}
@@ -1073,7 +1091,7 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           {toolbarPrefix}
 
-          {!toolbarPrefix && (
+          {!toolbarPrefix && !embedded && (
             <span className="text-xs font-semibold text-zinc-100">Partitura de Bateria</span>
           )}
 
@@ -1081,34 +1099,30 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
             {sheet.measures.length} comp. · {sheet.totalNotes} notas · {Math.round(sheet.bpm)} BPM · {difficulty}
           </span>
 
-          {variant === 'sheet' && (
-            <>
-              <div className="h-3.5 w-px bg-white/[0.08]" />
-              <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setLayoutMode('page')}
-                  className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                    layoutMode === 'page' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
-                  }`}
-                >
-                  Página
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLayoutMode('horizontal')}
-                  className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
-                    layoutMode === 'horizontal' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
-                  }`}
-                >
-                  Contínua
-                </button>
-              </div>
-            </>
-          )}
+          <div className="h-3.5 w-px bg-white/[0.08]" />
+          <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded p-0.5">
+            <button
+              type="button"
+              onClick={() => setLayoutMode('page')}
+              className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                layoutMode === 'page' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Página
+            </button>
+            <button
+              type="button"
+              onClick={() => setLayoutMode('horizontal')}
+              className={`px-2 py-0.5 rounded text-[10px] font-medium transition ${
+                layoutMode === 'horizontal' ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Contínua
+            </button>
+          </div>
 
           {/* Quick Note Insertion Brush in Studio Editor */}
-          {variant === 'editor' && onAddNote && (
+          {variant === 'editor' && layoutMode === 'horizontal' && onAddNote && (
             <>
               <div className="h-3.5 w-px bg-white/[0.08]" />
               <div className="flex items-center gap-1">
@@ -1224,40 +1238,39 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
             {paperMode ? 'Escuro' : 'Papel'}
           </button>
 
+          <button
+            type="button"
+            onClick={() => setAutoFollow((v) => !v)}
+            className={`px-2 py-0.5 rounded text-[10px] border transition ${
+              autoFollow
+                ? 'bg-zinc-800 border-white/15 text-zinc-100'
+                : 'border-white/[0.08] text-zinc-500 hover:text-zinc-300'
+            }`}
+            title="Acompanhar automaticamente a agulha durante a reprodução"
+          >
+            Seguir
+          </button>
+
           {layoutMode === 'horizontal' && (
-            <>
+            <div className="flex items-center gap-0.5 bg-[#09090b] border border-white/[0.08] rounded px-1 py-0.5">
               <button
                 type="button"
-                onClick={() => setAutoFollow((v) => !v)}
-                className={`px-2 py-0.5 rounded text-[10px] border transition ${
-                  autoFollow
-                    ? 'bg-zinc-800 border-white/15 text-zinc-100'
-                    : 'border-white/[0.08] text-zinc-500 hover:text-zinc-300'
-                }`}
+                onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                className="text-zinc-400 hover:text-white p-0.5"
               >
-                Seguir
+                <ZoomOut className="w-3 h-3" />
               </button>
-
-              <div className="flex items-center gap-0.5 bg-[#09090b] border border-white/[0.08] rounded px-1 py-0.5">
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
-                  className="text-zinc-400 hover:text-white p-0.5"
-                >
-                  <ZoomOut className="w-3 h-3" />
-                </button>
-                <span className="text-[10px] font-mono tabular-nums text-zinc-400 w-8 text-center">
-                  {Math.round(zoom * 100)}%
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
-                  className="text-zinc-400 hover:text-white p-0.5"
-                >
-                  <ZoomIn className="w-3 h-3" />
-                </button>
-              </div>
-            </>
+              <span className="text-[10px] font-mono tabular-nums text-zinc-400 w-8 text-center">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+                className="text-zinc-400 hover:text-white p-0.5"
+              >
+                <ZoomIn className="w-3 h-3" />
+              </button>
+            </div>
           )}
 
           <button
@@ -1290,7 +1303,7 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
         <div
           ref={scrollRef}
           className={`relative overflow-x-auto overflow-y-auto ${
-            variant === 'editor' ? 'flex-1 min-h-0' : 'h-[175px]'
+            variant === 'editor' || embedded ? 'flex-1 min-h-0' : 'h-[175px]'
           }`}
           style={{ backgroundColor: palette.bg }}
         >
@@ -1341,7 +1354,10 @@ export const DrumSheetMusic: React.FC<DrumSheetMusicProps> = ({
         </div>
       ) : (
         <div
-          className="max-h-[540px] overflow-y-auto p-4 sm:p-5"
+          ref={pageScrollRef}
+          className={`overflow-y-auto p-4 sm:p-5 ${
+            variant === 'editor' || embedded ? 'flex-1 min-h-0' : 'max-h-[540px]'
+          }`}
           style={{ backgroundColor: palette.bg }}
         >
           <div ref={pageContainerRef} className="relative w-full">

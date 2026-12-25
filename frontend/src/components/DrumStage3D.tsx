@@ -60,6 +60,7 @@ interface DrumStage3DProps {
   playScore: PlayScoreState;
   mutedLanes: Set<CanonicalDrumId>;
   softPreview?: boolean;
+  hideTransportDock?: boolean;
 }
 
 function formatStageTime(sec: number): string {
@@ -172,6 +173,7 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
       playScore,
       mutedLanes,
       softPreview = false,
+      hideTransportDock = false,
     },
     ref,
   ) => {
@@ -1619,6 +1621,21 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
                 />
               </div>
             )}
+
+            {hideTransportDock && (
+              <button
+                onClick={() => setShowPads((v) => !v)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-medium border backdrop-blur-md whitespace-nowrap transition ${
+                  showPads
+                    ? 'bg-zinc-100 text-zinc-950 border-zinc-100 font-semibold'
+                    : 'bg-[#111114]/85 border-white/[0.08] text-zinc-400 hover:text-zinc-100'
+                }`}
+                title={showPads ? 'Ocultar pads de bateria' : 'Mostrar pads de bateria'}
+              >
+                <Keyboard className="w-3.5 h-3.5" />
+                Pads
+              </button>
+            )}
           </div>
 
           {!softPreview && (
@@ -1676,7 +1693,13 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
         {hoveredPiece && (
           <div
             className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-10 bg-[#111114]/92 border border-white/10 backdrop-blur-md px-2.5 py-1 rounded-md flex items-center gap-2 text-[11px] transition-all ${
-              showPads ? 'bottom-[116px]' : 'bottom-16'
+              hideTransportDock
+                ? showPads
+                  ? 'bottom-[62px]'
+                  : 'bottom-3'
+                : showPads
+                  ? 'bottom-[116px]'
+                  : 'bottom-16'
             }`}
           >
             <span
@@ -1691,6 +1714,7 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
         )}
 
         {/* Bottom-Center Dock: Optional Tactile Drum Pads + Primary Transport Controls */}
+        {(showPads || !hideTransportDock) && (
         <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5 max-w-[97%]">
           {showPads && (
             <div className="flex items-center gap-1 bg-[#111114]/90 backdrop-blur-md border border-white/[0.09] rounded-lg px-1.5 py-1 max-w-full overflow-x-auto shadow-[0_6px_24px_rgba(0,0,0,0.55)]">
@@ -1717,6 +1741,7 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
           )}
 
           {/* Primary Transport, Speed, Difficulty & Pads Toggle Dock */}
+          {!hideTransportDock && (
           <div className="flex items-center gap-2 bg-[#111114]/92 backdrop-blur-md border border-white/[0.1] rounded-xl px-2 py-1.5 max-w-full overflow-x-auto shadow-[0_8px_28px_rgba(0,0,0,0.65)]">
             {/* Play / Pause / Stop / Restart */}
             <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 gap-0.5 shrink-0">
@@ -1802,7 +1827,9 @@ export const DrumStage3D = forwardRef<DrumStage3DHandle, DrumStage3DProps>(
               <span>Pads</span>
             </button>
           </div>
+          )}
         </div>
+        )}
       </div>
     );
   },

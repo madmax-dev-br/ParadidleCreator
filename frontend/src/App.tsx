@@ -4,6 +4,7 @@ import {
   Cpu,
   Download,
   Drum,
+  FileMusic,
   Globe,
   HardDriveDownload,
   History,
@@ -14,6 +15,9 @@ import {
   Mic,
   PanelLeftClose,
   PanelLeftOpen,
+  Pause,
+  Play,
+  RotateCcw,
   Square,
   Upload,
   UserCircle2,
@@ -145,7 +149,7 @@ export default function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [mutedLanes, setMutedLanes] = useState<Set<CanonicalDrumId>>(() => new Set());
   const [loopRange, setLoopRange] = useState<[number, number] | null>(null);
-  const [editorDockMode, setEditorDockMode] = useState<'sequencer' | 'sheet'>('sequencer');
+  const [stageView, setStageView] = useState<'3d' | 'sheet'>('3d');
 
   const [playMode, setPlayMode] = useState(false);
   const [playScore, setPlayScore] = useState<PlayScoreState>(INITIAL_SCORE);
@@ -1390,6 +1394,34 @@ export default function App() {
                   <Loader2 className="w-3 h-3 animate-spin" /> áudio
                 </span>
               )}
+
+              {/* Primary Stage View Switcher: Bateria Virtual | Partitura */}
+              <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 ml-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setStageView('3d')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition ${
+                    stageView === '3d'
+                      ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  <Drum className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Bateria Virtual</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStageView('sheet')}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium transition ${
+                    stageView === 'sheet'
+                      ? 'bg-zinc-100 text-zinc-950 font-semibold'
+                      : 'text-zinc-400 hover:text-zinc-100'
+                  }`}
+                >
+                  <FileMusic className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Partitura</span>
+                </button>
+              </div>
             </div>
 
             {/* Studio File & Live Recording Actions */}
@@ -1510,104 +1542,154 @@ export default function App() {
                     </span>
                   </div>
                 )}
-                <DrumStage3D
-                  ref={stageRef}
-                  events={activeEvents}
-                  bpm={project.metadata.bpm}
-                  visualTimeRef={visualTimeRef}
-                  hitNoteIdsRef={hitNoteIdsRef}
-                  isPlaying={isPlaying}
-                  displayTime={displayTime}
-                  duration={project.metadata.length}
-                  stemsLoading={stemsLoading}
-                  playbackRate={playbackRate}
-                  difficulty={difficulty}
-                  onSeekStart={() => seekTo(0)}
-                  onTogglePlay={togglePlay}
-                  onStop={stopPlayback}
-                  onChangePlaybackRate={setPlaybackRate}
-                  onChangeDifficulty={setDifficulty}
-                  playMode={playMode}
-                  onTogglePlayMode={handleTogglePlayMode}
-                  onPadHit={handleUserPadHit}
-                  playScore={playScore}
-                  mutedLanes={mutedLanes}
-                />
+                <div className={stageView === '3d' ? 'w-full h-full relative' : 'hidden'}>
+                  <DrumStage3D
+                    ref={stageRef}
+                    events={activeEvents}
+                    bpm={project.metadata.bpm}
+                    visualTimeRef={visualTimeRef}
+                    hitNoteIdsRef={hitNoteIdsRef}
+                    isPlaying={isPlaying}
+                    displayTime={displayTime}
+                    duration={project.metadata.length}
+                    stemsLoading={stemsLoading}
+                    playbackRate={playbackRate}
+                    difficulty={difficulty}
+                    onSeekStart={() => seekTo(0)}
+                    onTogglePlay={togglePlay}
+                    onStop={stopPlayback}
+                    onChangePlaybackRate={setPlaybackRate}
+                    onChangeDifficulty={setDifficulty}
+                    playMode={playMode}
+                    onTogglePlayMode={handleTogglePlayMode}
+                    onPadHit={handleUserPadHit}
+                    playScore={playScore}
+                    mutedLanes={mutedLanes}
+                  />
+                </div>
+                {stageView === 'sheet' && (
+                  <div className="w-full h-full flex flex-col">
+                    <div className="flex-1 min-h-0">
+                      <DrumSheetMusic
+                        events={activeEvents}
+                        metadata={project.metadata}
+                        difficulty={difficulty}
+                        currentTimeRef={visualTimeRef}
+                        isPlaying={isPlaying}
+                        variant="editor"
+                        embedded
+                        onSeek={seekTo}
+                        selectedNoteId={selectedNoteId}
+                        onSelectNote={setSelectedNoteId}
+                        onAddNote={handleAddNote}
+                        onDeleteNote={handleDeleteNote}
+                        onUpdateNote={handleUpdateNote}
+                        onPreviewHit={handleUserPadHit}
+                      />
+                    </div>
+                    {/* Compact Transport Bar inside Sheet Music Tab */}
+                    <div className="px-3 py-1.5 bg-[#111114] border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5 gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => seekTo(0)}
+                            className="p-1.5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+                            title="Voltar ao início"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={togglePlay}
+                            disabled={stemsLoading}
+                            className={`px-3 py-1 rounded flex items-center gap-1.5 text-[11px] font-semibold transition disabled:opacity-40 ${
+                              isPlaying
+                                ? 'bg-[#ff4d2e] text-white'
+                                : 'bg-zinc-100 text-zinc-950 hover:bg-white'
+                            }`}
+                            title="Play / Pause (Espaço ou P)"
+                          >
+                            {isPlaying ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current" />}
+                            <span>{isPlaying ? 'Pausar' : 'Tocar'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={stopPlayback}
+                            className="p-1.5 rounded text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition"
+                            title="Parar"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md px-2.5 py-1 font-mono tabular-nums text-[11px] text-zinc-200">
+                          <span>
+                            {String(Math.floor(Math.max(0, displayTime) / 60)).padStart(2, '0')}:
+                            {(Math.max(0, displayTime) % 60).toFixed(2).padStart(5, '0')}
+                          </span>
+                          <span className="text-zinc-600 mx-1">/</span>
+                          <span className="text-zinc-500">
+                            {String(Math.floor(Math.max(0, project.metadata.length) / 60)).padStart(2, '0')}:
+                            {(Math.max(0, project.metadata.length) % 60).toFixed(2).padStart(5, '0')}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <select
+                          value={playbackRate}
+                          onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
+                          className="bg-[#09090b] border border-white/[0.08] rounded-md px-2 py-1 text-[11px] font-mono text-zinc-200 focus:outline-none hover:border-white/20 transition"
+                          title="Velocidade da reprodução"
+                        >
+                          <option value={0.5}>0.50×</option>
+                          <option value={0.75}>0.75×</option>
+                          <option value={0.9}>0.90×</option>
+                          <option value={1.0}>1.00×</option>
+                          <option value={1.15}>1.15×</option>
+                          <option value={1.25}>1.25×</option>
+                        </select>
+
+                        <div className="flex items-center bg-[#09090b] border border-white/[0.08] rounded-md p-0.5">
+                          {(['Easy', 'Medium', 'Hard', 'Expert'] as DifficultyName[]).map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setDifficulty(d)}
+                              className={`px-2 py-1 rounded text-[11px] font-medium transition ${
+                                difficulty === d ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-500 hover:text-zinc-200'
+                              }`}
+                            >
+                              {d}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="flex-[40] min-h-[200px]">
-                {editorDockMode === 'sequencer' ? (
-                  <TimelineEditor
-                    events={activeEvents}
-                    duration={project.metadata.length}
-                    bpm={project.metadata.bpm}
-                    currentTimeRef={visualTimeRef}
-                    isPlaying={isPlaying}
-                    waveform={project.waveform}
-                    selectedNoteId={selectedNoteId}
-                    onSelectNote={setSelectedNoteId}
-                    onSeek={seekTo}
-                    onAddNote={handleAddNote}
-                    onDeleteNote={handleDeleteNote}
-                    onUpdateNote={handleUpdateNote}
-                    onPreviewHit={handleUserPadHit}
-                    mutedLanes={mutedLanes}
-                    onToggleMuteLane={toggleMuteLane}
-                    loopRange={loopRange}
-                    onSetLoopRange={setLoopRange}
-                    toolbarPrefix={
-                      <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded p-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setEditorDockMode('sequencer')}
-                          className="px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-100"
-                        >
-                          Sequenciador
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditorDockMode('sheet')}
-                          className="px-2 py-0.5 rounded text-[10px] font-medium text-zinc-400 hover:text-zinc-200 transition"
-                        >
-                          Partitura
-                        </button>
-                      </div>
-                    }
-                  />
-                ) : (
-                  <DrumSheetMusic
-                    events={activeEvents}
-                    metadata={project.metadata}
-                    difficulty={difficulty}
-                    currentTimeRef={visualTimeRef}
-                    isPlaying={isPlaying}
-                    variant="editor"
-                    onSeek={seekTo}
-                    selectedNoteId={selectedNoteId}
-                    onSelectNote={setSelectedNoteId}
-                    onAddNote={handleAddNote}
-                    onDeleteNote={handleDeleteNote}
-                    onUpdateNote={handleUpdateNote}
-                    onPreviewHit={handleUserPadHit}
-                    toolbarPrefix={
-                      <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded p-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setEditorDockMode('sequencer')}
-                          className="px-2 py-0.5 rounded text-[10px] font-medium text-zinc-400 hover:text-zinc-200 transition"
-                        >
-                          Sequenciador
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditorDockMode('sheet')}
-                          className="px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-100"
-                        >
-                          Partitura
-                        </button>
-                      </div>
-                    }
-                  />
-                )}
+                <TimelineEditor
+                  events={activeEvents}
+                  duration={project.metadata.length}
+                  bpm={project.metadata.bpm}
+                  currentTimeRef={visualTimeRef}
+                  isPlaying={isPlaying}
+                  waveform={project.waveform}
+                  selectedNoteId={selectedNoteId}
+                  onSelectNote={setSelectedNoteId}
+                  onSeek={seekTo}
+                  onAddNote={handleAddNote}
+                  onDeleteNote={handleDeleteNote}
+                  onUpdateNote={handleUpdateNote}
+                  onPreviewHit={handleUserPadHit}
+                  mutedLanes={mutedLanes}
+                  onToggleMuteLane={toggleMuteLane}
+                  loopRange={loopRange}
+                  onSetLoopRange={setLoopRange}
+                />
               </div>
             </div>
 

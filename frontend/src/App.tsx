@@ -1738,11 +1738,6 @@ export default function App() {
           setPendingPublishAfterAuth(true);
           setAuthOpen(true);
         }}
-        onOpenImport={() => {
-          navigate('studio');
-          setImportInitialTab('audio');
-          setImportOpen(true);
-        }}
         onPublished={(songId, newVersion) => {
           setCommunityRefreshToken((n) => n + 1);
           if (editingSong && editingSong.id === songId && newVersion) {

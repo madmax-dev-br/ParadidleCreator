@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   Check,
   Clock,
   Copy,
@@ -13,7 +12,6 @@ import {
   Lock,
   ShieldCheck,
   Trash2,
-  Upload,
   X,
 } from 'lucide-react';
 import { BpmPoint, DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
@@ -54,7 +52,6 @@ interface PublishModalProps {
   /** True when editing directly from Studio 3D so updated notes/bpmEvents are included in the new version */
   includeChartOnEdit?: boolean;
   onRequireAuth: () => void;
-  onOpenImport?: () => void;
   onPublished: (songId: string, newVersion?: number) => void;
 }
 
@@ -76,7 +73,6 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   editingSong = null,
   includeChartOnEdit = true,
   onRequireAuth,
-  onOpenImport,
   onPublished,
 }) => {
   const isEditing = Boolean(editingSong);
@@ -589,37 +585,6 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           </div>
         ) : (
           <form onSubmit={handlePublish} className="p-5 overflow-y-auto space-y-4">
-            {/* Built-in Demo Guard Banner */}
-            {isDemoBlocked && (
-              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                  <div className="text-xs text-amber-100/90 space-y-0.5">
-                    <div className="font-semibold text-amber-200">
-                      Faixa de teste não pode ser publicada
-                    </div>
-                    <p className="text-[11px] text-amber-200/80 leading-relaxed">
-                      O projeto atual do Studio (<b>{project.metadata.title}</b>) é apenas uma música demo de teste.
-                      Importe um MP3, grave ou abra um .zip no Studio, ou carregue seu arquivo <code>.rlrr</code> / <code>.mid</code> abaixo.
-                    </p>
-                  </div>
-                </div>
-                {onOpenImport && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenImport();
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-semibold shrink-0 transition"
-                  >
-                    <Upload className="w-3.5 h-3.5" />
-                    Importar / Gravar no Studio
-                  </button>
-                )}
-              </div>
-            )}
-
             {/* Top Row: Album Cover Upload + Core Metadata */}
             <div className="grid grid-cols-1 sm:grid-cols-[156px_1fr] gap-4">
               <div className="space-y-2">
@@ -827,36 +792,26 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             )}
 
             {/* Chart / Partitura Box */}
-            <div
-              className={`rounded-lg bg-[#09090b] border p-3 flex flex-wrap items-center justify-between gap-3 ${
-                isDemoBlocked ? 'border-amber-500/35' : 'border-white/[0.08]'
-              }`}
-            >
+            <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <FileMusic className={`w-4 h-4 shrink-0 ${isDemoBlocked ? 'text-amber-400' : 'text-zinc-400'}`} />
+                <FileMusic className="w-4 h-4 text-zinc-400 shrink-0" />
                 <div>
-                  <div className={`text-xs font-medium ${isDemoBlocked ? 'text-amber-200' : 'text-zinc-200'}`}>
+                  <div className="text-xs font-medium text-zinc-200">
                     {customChartLabel ||
                       (isDemoBlocked
-                        ? 'Nenhuma partitura própria carregada (0 notas)'
+                        ? 'Nenhuma partitura selecionada'
                         : isEditing && !includeChartOnEdit
                           ? `Mantendo partitura atual (${editingSong?.noteCount ?? 0} notas)`
                           : `Partitura ativa do Studio (${eventsToPublish.length} notas)`)}
                   </div>
                   <div className="text-[11px] text-zinc-500">
                     {isDemoBlocked
-                      ? 'Selecione um arquivo .rlrr ou .mid para publicar direto por aqui, ou importe/grave sua música no Studio.'
+                      ? 'Selecione um arquivo .rlrr ou .mid para enviar sua partitura.'
                       : 'Salva no formato oficial Paradiddle v0.7 com geração automática de Easy/Medium/Hard/Expert.'}
                   </div>
                 </div>
               </div>
-              <label
-                className={`px-2.5 py-1.5 rounded-md border text-[11px] cursor-pointer shrink-0 transition ${
-                  isDemoBlocked
-                    ? 'bg-zinc-100 hover:bg-white border-zinc-100 text-zinc-950 font-semibold'
-                    : 'bg-[#18181c] hover:bg-[#222228] border-white/[0.08] text-zinc-200'
-                }`}
-              >
+              <label className="px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer shrink-0 transition">
                 <input
                   type="file"
                   accept=".rlrr,.mid,.midi,.json"

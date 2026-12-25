@@ -59,6 +59,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   if (!isOpen) return null;
 
   const isBlockedShowcaseDemo =
+    project.project_id === 'demo_rock_anthem' ||
     project.project_id === 'demo_rock_groove' ||
     project.metadata.title.trim().toLowerCase() === 'studio rock showcase';
   if (isBlockedShowcaseDemo) return null;

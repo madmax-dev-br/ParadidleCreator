@@ -1471,7 +1471,8 @@ export default function App() {
               </button>
 
               {/* Hide Export button for built-in "Studio Rock Showcase" demo */}
-              {project.project_id !== 'demo_rock_groove' &&
+              {project.project_id !== 'demo_rock_anthem' &&
+                project.project_id !== 'demo_rock_groove' &&
                 project.metadata.title.trim().toLowerCase() !== 'studio rock showcase' && (
                   <button
                     onClick={() => setExportOpen(true)}
@@ -1654,6 +1655,11 @@ export default function App() {
           setPublishOpen(false);
           setPendingPublishAfterAuth(true);
           setAuthOpen(true);
+        }}
+        onOpenImport={() => {
+          navigate('studio');
+          setImportInitialTab('audio');
+          setImportOpen(true);
         }}
         onPublished={(songId, newVersion) => {
           setCommunityRefreshToken((n) => n + 1);

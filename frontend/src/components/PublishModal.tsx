@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   Clock,
   Copy,
@@ -12,9 +13,10 @@ import {
   Lock,
   ShieldCheck,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
+import { BpmPoint, DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
 import { User } from '../firebase/config';
 import {
   ALL_DIFFICULTIES,
@@ -52,7 +54,17 @@ interface PublishModalProps {
   /** True when editing directly from Studio 3D so updated notes/bpmEvents are included in the new version */
   includeChartOnEdit?: boolean;
   onRequireAuth: () => void;
+  onOpenImport?: () => void;
   onPublished: (songId: string, newVersion?: number) => void;
+}
+
+function isBuiltInDemoProject(project: ProjectData): boolean {
+  const titleLower = (project.metadata.title || '').trim().toLowerCase();
+  return (
+    project.source_type === 'demo' ||
+    project.project_id.startsWith('demo_') ||
+    titleLower === 'studio rock showcase'
+  );
 }
 
 export const PublishModal: React.FC<PublishModalProps> = ({
@@ -64,25 +76,29 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   editingSong = null,
   includeChartOnEdit = true,
   onRequireAuth,
+  onOpenImport,
   onPublished,
 }) => {
   const isEditing = Boolean(editingSong);
+  const isDemoProject = !isEditing && isBuiltInDemoProject(project);
 
-  const [title, setTitle] = useState(project.metadata.title);
-  const [artist, setArtist] = useState(project.metadata.artist);
+  const [title, setTitle] = useState(isDemoProject ? '' : project.metadata.title);
+  const [artist, setArtist] = useState(isDemoProject ? '' : project.metadata.artist);
   const [album, setAlbum] = useState('');
   const [genre, setGenre] = useState<string>('Rock');
   const [selectedDifficulties, setSelectedDifficulties] = useState<DifficultyName[]>([...ALL_DIFFICULTIES]);
-  const [complexity, setComplexity] = useState<number>(project.metadata.complexity || 3);
-  const [bpm, setBpm] = useState<number>(Math.round(project.metadata.bpm || 120));
-  const [description, setDescription] = useState(project.metadata.description || '');
-  const [youtubeUrl, setYoutubeUrl] = useState(project.metadata.youtube_url || '');
-  const [youtubeOffsetMs, setYoutubeOffsetMs] = useState(project.metadata.youtube_offset_ms || 0);
+  const [complexity, setComplexity] = useState<number>(isDemoProject ? 3 : project.metadata.complexity || 3);
+  const [bpm, setBpm] = useState<number>(isDemoProject ? 120 : Math.round(project.metadata.bpm || 120));
+  const [description, setDescription] = useState(isDemoProject ? '' : project.metadata.description || '');
+  const [youtubeUrl, setYoutubeUrl] = useState(isDemoProject ? '' : project.metadata.youtube_url || '');
+  const [youtubeOffsetMs, setYoutubeOffsetMs] = useState(isDemoProject ? 0 : project.metadata.youtube_offset_ms || 0);
   const [coverDataUrl, setCoverDataUrl] = useState<string>('');
   const [coverCropFile, setCoverCropFile] = useState<File | null>(null);
   const [coverSourceFile, setCoverSourceFile] = useState<File | null>(null);
   const [changelog, setChangelog] = useState<string>('');
   const [customEvents, setCustomEvents] = useState<DrumHit[] | null>(null);
+  const [customDuration, setCustomDuration] = useState<number | null>(null);
+  const [customBpmEvents, setCustomBpmEvents] = useState<BpmPoint[] | null>(null);
   const [customChartLabel, setCustomChartLabel] = useState<string | null>(null);
 
   // Audio / MIDI Storage attachments (create mode only — audio is immutable on edit!)
@@ -100,9 +116,9 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const [quota, setQuota] = useState<UserPublishQuota | null>(null);
   const [cooldownSec, setCooldownSec] = useState<number>(0);
 
-  const localMedia = getProjectMedia(project.project_id);
-  const hasProjectAudio = Boolean(localMedia?.songBlob || project.stems?.song || project.stems?.drums);
-  const hasProjectMidi = Boolean(localMedia?.midiBlob || project.stems?.midi);
+  const localMedia = isDemoProject ? undefined : getProjectMedia(project.project_id);
+  const hasProjectAudio = !isDemoProject && Boolean(localMedia?.songBlob || project.stems?.song || project.stems?.drums);
+  const hasProjectMidi = !isDemoProject && Boolean(localMedia?.midiBlob || project.stems?.midi);
 
   useEffect(() => {
     if (isOpen) {
@@ -123,6 +139,19 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setYoutubeOffsetMs(editingSong.youtubeOffsetMs || 0);
         setCoverDataUrl(editingSong.coverDataUrl || '');
         setChangelog('');
+      } else if (isDemoProject) {
+        setTitle('');
+        setArtist('');
+        setAlbum('');
+        setGenre('Rock');
+        setBpm(120);
+        setComplexity(3);
+        setSelectedDifficulties([...ALL_DIFFICULTIES]);
+        setDescription('');
+        setYoutubeUrl('');
+        setYoutubeOffsetMs(0);
+        setCoverDataUrl('');
+        setChangelog('');
       } else {
         setTitle(project.metadata.title || '');
         setArtist(project.metadata.artist || '');
@@ -138,6 +167,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setChangelog('');
       }
       setCustomEvents(null);
+      setCustomDuration(null);
+      setCustomBpmEvents(null);
       setCustomChartLabel(null);
       setCoverCropFile(null);
       setCoverSourceFile(null);
@@ -174,7 +205,10 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
   if (!isOpen) return null;
 
-  const eventsToPublish = customEvents ?? project.events;
+  const isDemoBlocked = isDemoProject && !customEvents;
+  const eventsToPublish = customEvents ?? (isDemoProject ? [] : project.events);
+  const durationToPublish = customDuration ?? (isDemoProject ? 0 : project.metadata.length || 0);
+  const bpmEventsToPublish = customBpmEvents ?? (isDemoProject ? [] : project.bpm_events);
   const previewCover = coverDataUrl || generateCoverDataUrl(title || 'Untitled', artist || 'Artist', bpm);
 
   const handleCoverUpload = (file: File | null) => {
@@ -210,12 +244,17 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         }
         const parsed = parseMidiClient(await file.arrayBuffer(), file.name.replace(/\.[^.]+$/, ''));
         setCustomEvents(parsed.events);
+        setCustomDuration(parsed.metadata.length || 0);
+        setCustomBpmEvents(parsed.bpm_events);
         setBpm(Math.round(parsed.metadata.bpm));
+        if (!title) setTitle(parsed.metadata.title);
         setCustomChartLabel(`${file.name} (${parsed.events.length} notas)`);
         if (!isEditing) setAttachedMidiFile(file);
       } else {
         const parsed = parseRlrrClient(await file.text(), file.name.replace(/\.[^.]+$/, ''));
         setCustomEvents(parsed.events);
+        setCustomDuration(parsed.metadata.length || 0);
+        setCustomBpmEvents(parsed.bpm_events);
         setBpm(Math.round(parsed.metadata.bpm));
         if (!title) setTitle(parsed.metadata.title);
         if (!artist || artist === 'Unknown Artist') setArtist(parsed.metadata.artist);
@@ -330,11 +369,22 @@ export const PublishModal: React.FC<PublishModalProps> = ({
       onRequireAuth();
       return;
     }
+    if (
+      isDemoBlocked ||
+      (!isEditing &&
+        title.trim().toLowerCase() === 'studio rock showcase' &&
+        artist.trim().toLowerCase() === 'paradidlecreator demo kit')
+    ) {
+      setError(
+        'Músicas de demonstração (como Studio Rock Showcase) são apenas para teste e não podem ser publicadas. Importe sua própria música no Studio ou carregue um arquivo .rlrr / .mid.',
+      );
+      return;
+    }
     if (!title.trim() || !artist.trim()) {
       setError('Informe o título e o artista da música.');
       return;
     }
-    if ((project.metadata.length || 0) > MAX_SONG_DURATION_SEC) {
+    if (durationToPublish > MAX_SONG_DURATION_SEC) {
       setError(`A música excede o limite máximo de ${Math.round(MAX_SONG_DURATION_SEC / 60)} minutos.`);
       return;
     }
@@ -366,7 +416,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           description: description.trim(),
           coverDataUrl: previewCover,
           bpm: Number(bpm) || 120,
-          duration: shouldSendChart ? project.metadata.length || editingSong.duration : editingSong.duration,
+          duration: shouldSendChart ? durationToPublish || editingSong.duration : editingSong.duration,
           difficulty: primaryDifficulty,
           difficulties: selectedDifficulties,
           complexity,
@@ -377,7 +427,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           ...(shouldSendChart
             ? {
                 events: eventsToPublish,
-                bpmEvents: project.bpm_events,
+                bpmEvents: bpmEventsToPublish,
               }
             : {}),
         });
@@ -406,7 +456,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           description: description.trim(),
           coverDataUrl: previewCover,
           bpm: Number(bpm) || 120,
-          duration: project.metadata.length || 0,
+          duration: durationToPublish,
           difficulty: primaryDifficulty,
           difficulties: selectedDifficulties,
           complexity,
@@ -414,7 +464,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
           calibrationOffsetMs: project.metadata.calibration_offset_ms || 0,
           events: eventsToPublish,
-          bpmEvents: project.bpm_events,
+          bpmEvents: bpmEventsToPublish,
           mediaFiles,
         },
         (pct, label) => setUploadProgress({ pct, label }),
@@ -539,6 +589,37 @@ export const PublishModal: React.FC<PublishModalProps> = ({
           </div>
         ) : (
           <form onSubmit={handlePublish} className="p-5 overflow-y-auto space-y-4">
+            {/* Built-in Demo Guard Banner */}
+            {isDemoBlocked && (
+              <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="text-xs text-amber-100/90 space-y-0.5">
+                    <div className="font-semibold text-amber-200">
+                      Faixa de teste não pode ser publicada
+                    </div>
+                    <p className="text-[11px] text-amber-200/80 leading-relaxed">
+                      O projeto atual do Studio (<b>{project.metadata.title}</b>) é apenas uma música demo de teste.
+                      Importe um MP3, grave ou abra um .zip no Studio, ou carregue seu arquivo <code>.rlrr</code> / <code>.mid</code> abaixo.
+                    </p>
+                  </div>
+                </div>
+                {onOpenImport && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenImport();
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[11px] font-semibold shrink-0 transition"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Importar / Gravar no Studio
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Top Row: Album Cover Upload + Core Metadata */}
             <div className="grid grid-cols-1 sm:grid-cols-[156px_1fr] gap-4">
               <div className="space-y-2">
@@ -746,29 +827,43 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             )}
 
             {/* Chart / Partitura Box */}
-            <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3 flex flex-wrap items-center justify-between gap-3">
+            <div
+              className={`rounded-lg bg-[#09090b] border p-3 flex flex-wrap items-center justify-between gap-3 ${
+                isDemoBlocked ? 'border-amber-500/35' : 'border-white/[0.08]'
+              }`}
+            >
               <div className="flex items-center gap-2.5">
-                <FileMusic className="w-4 h-4 text-zinc-400 shrink-0" />
+                <FileMusic className={`w-4 h-4 shrink-0 ${isDemoBlocked ? 'text-amber-400' : 'text-zinc-400'}`} />
                 <div>
-                  <div className="text-xs font-medium text-zinc-200">
+                  <div className={`text-xs font-medium ${isDemoBlocked ? 'text-amber-200' : 'text-zinc-200'}`}>
                     {customChartLabel ||
-                      (isEditing && !includeChartOnEdit
-                        ? `Mantendo partitura atual (${editingSong?.noteCount ?? 0} notas)`
-                        : `Partitura ativa do Studio (${eventsToPublish.length} notas)`)}
+                      (isDemoBlocked
+                        ? 'Nenhuma partitura própria carregada (0 notas)'
+                        : isEditing && !includeChartOnEdit
+                          ? `Mantendo partitura atual (${editingSong?.noteCount ?? 0} notas)`
+                          : `Partitura ativa do Studio (${eventsToPublish.length} notas)`)}
                   </div>
                   <div className="text-[11px] text-zinc-500">
-                    Salva no formato oficial Paradiddle v0.7 com geração automática de Easy/Medium/Hard/Expert.
+                    {isDemoBlocked
+                      ? 'Selecione um arquivo .rlrr ou .mid para publicar direto por aqui, ou importe/grave sua música no Studio.'
+                      : 'Salva no formato oficial Paradiddle v0.7 com geração automática de Easy/Medium/Hard/Expert.'}
                   </div>
                 </div>
               </div>
-              <label className="px-2.5 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-[11px] text-zinc-200 cursor-pointer shrink-0">
+              <label
+                className={`px-2.5 py-1.5 rounded-md border text-[11px] cursor-pointer shrink-0 transition ${
+                  isDemoBlocked
+                    ? 'bg-zinc-100 hover:bg-white border-zinc-100 text-zinc-950 font-semibold'
+                    : 'bg-[#18181c] hover:bg-[#222228] border-white/[0.08] text-zinc-200'
+                }`}
+              >
                 <input
                   type="file"
                   accept=".rlrr,.mid,.midi,.json"
                   className="hidden"
                   onChange={(e) => void handleChartFileUpload(e.target.files?.[0] || null)}
                 />
-                Trocar .rlrr / .mid
+                {isDemoBlocked ? 'Carregar .rlrr / .mid' : 'Trocar .rlrr / .mid'}
               </label>
             </div>
 
@@ -960,8 +1055,8 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={publishing || cooldownSec > 0}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition disabled:opacity-40"
+                  disabled={publishing || cooldownSec > 0 || (!isEditing && eventsToPublish.length === 0)}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   {publishing ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />

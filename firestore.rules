@@ -4,17 +4,17 @@ rules_version = '2';
 // Assumed Data Model — Paradiddle Studio (Cloud Firestore Standard)
 // ===============================================================
 //
-// Architecture: Server-Mediated Write Lockdown (Cloud Functions v2 + Admin SDK)
-//   ALL community catalog mutations (`publishSong`, `updateSong`, `restoreSongVersion`,
-//   `deleteSong`, `recordDownload`, `rateSong`, `addComment`, `deleteComment`) and MCP
-//   API key operations (`createApiKey`, `revokeApiKey`, `mcp`) run exclusively through
-//   Cloud Functions v2 using the Firebase Admin SDK, which enforces transactional
-//   sliding-window rate limits, per-account 50-song quotas, IP-hashed download
-//   deduplication, immutable version snapshots, comment moderation, SHA-256 key hashing,
-//   and deep server-side payload/image validation. Direct client writes to `/songs` and
-//   ALL its subcollections (`chart`, `versions`, `ratings`, `comments`), as well as any
-//   client access to `/apiKeys` and `/_rateLimits`, are unconditionally denied so server
-//   guardrails can never be bypassed.
+// Architecture: 100% Server-Mediated Write Lockdown (Cloud Functions v2 + Admin SDK)
+//   ALL Firestore mutations across the entire database — community catalog operations
+//   (`publishSong`, `updateSong`, `restoreSongVersion`, `deleteSong`, `recordDownload`,
+//   `rateSong`, `addComment`, `deleteComment`), user profile updates (`updateUserProfile`),
+//   and MCP API key operations (`createApiKey`, `revokeApiKey`, `mcp`) — run exclusively
+//   through Cloud Functions v2 using the Firebase Admin SDK. Server functions enforce
+//   transactional sliding-window rate limits, per-account 50-song quotas, IP-hashed
+//   download deduplication, immutable version snapshots, PT-BR/EN profanity & URL
+//   moderation, Cloud Vision SafeSearch + WebP avatar processing, SHA-256 API key
+//   hashing, and deep payload validation. Direct client writes are unconditionally
+//   denied on EVERY collection so server guardrails and moderation can never be bypassed.
 //
 // Collection: songs
 // Document ID: {songId} (server-generated via Cloud Functions Admin SDK)
@@ -66,12 +66,14 @@ rules_version = '2';
 //
 // Collection: users
 // Document ID: {userId} (must equal request.auth.uid)
-// Client Access: Strict owner-only read, create, update, and delete.
+// Client Access: Strict owner-only read (`allow read: if isOwner(userId)`).
 //   No cross-user reads or listing (prevents PII / mixed-content leaks).
-// Fields (strict 3-field schema, all required, no role/privilege fields):
-//   - displayName: string (required, 1..80 chars) - User's display name
-//   - photoURL: string (required, 0..500 chars) - Empty string or http(s) URL
-//   - updatedAt: timestamp (required, == request.time on create and update)
+//   Client create/update/delete strictly denied (`if false`) — all profile mutations
+//   MUST go through the `updateUserProfile` Cloud Function (Admin SDK) to enforce
+//   PT-BR/EN profanity & URL moderation on `displayName` (2..40 chars) and Cloud Vision
+//   SafeSearch + WebP avatar processing.
+// Fields (written exclusively by Admin SDK):
+//   - displayName, photoURL, updatedAt
 //
 // Collection: apiKeys
 // Document ID: {keyHash} (SHA-256 hex hash of raw `ps_live_*` API key; never stores raw keys)
@@ -101,49 +103,6 @@ service cloud.firestore {
     // Check if the caller owns a user-scoped document by document ID
     function isOwner(userId) {
       return isAuthenticated() && request.auth.uid == userId;
-    }
-
-    // Validate that incoming document contains all required fields
-    function hasRequiredFields(data, fields) {
-      return data.keys().hasAll(fields);
-    }
-
-    // Validate that incoming document contains only whitelisted fields
-    function hasOnlyAllowedFields(data, fields) {
-      return data.keys().hasOnly(fields);
-    }
-
-    // Validate string type and inclusive length bounds
-    function validStringLength(val, minLen, maxLen) {
-      return val is string &&
-        val.size() >= minLen &&
-        val.size() <= maxLen;
-    }
-
-    // Validate optional http(s) URL (blocks javascript: and data: XSS vectors)
-    function isValidOptionalUrl(val, maxLen) {
-      return val is string &&
-        val.size() <= maxLen &&
-        (
-          val == '' ||
-          val.matches('^https://.*') ||
-          val.matches('^http://.*')
-        );
-    }
-
-    // ===============================================================
-    // Domain Validators (Invoked on BOTH create and update)
-    // ===============================================================
-
-    // Strict schema, type, size, URL, and timestamp validation for /users/{userId}
-    function isValidUser(data) {
-      let allowedFields = ['displayName', 'photoURL', 'updatedAt'];
-      return hasOnlyAllowedFields(data, allowedFields) &&
-        hasRequiredFields(data, allowedFields) &&
-        validStringLength(data.displayName, 1, 80) &&
-        isValidOptionalUrl(data.photoURL, 500) &&
-        data.updatedAt is timestamp &&
-        data.updatedAt == request.time;
     }
 
     // ===============================================================
@@ -197,12 +156,15 @@ service cloud.firestore {
       }
     }
 
-    // User profile documents — strictly private to the owning user
+    // User profile documents — strictly private read; server-mediated writes only
     match /users/{userId} {
+      // Owner-only read (no cross-user reads or listing)
       allow read: if isOwner(userId);
-      allow create: if isOwner(userId) && isValidUser(request.resource.data);
-      allow update: if isOwner(userId) && isValidUser(request.resource.data);
-      allow delete: if isOwner(userId);
+
+      // 100% client write lockdown: all profile changes MUST go through `updateUserProfile`
+      // Cloud Function (Admin SDK) so profanity/URL moderation & SafeSearch avatar checks
+      // can never be bypassed.
+      allow create, update, delete: if false;
     }
 
     // Server-only MCP API key hashes (`ps_live_*` SHA-256 hashes; Admin SDK only)

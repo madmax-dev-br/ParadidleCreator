@@ -817,3 +817,106 @@ export async function transcribeAudioNeuralBrowser(
     stats,
   };
 }
+
+function computeWaveformPeaks(mono44k: Float32Array, duration: number, peaksPerSec = 20): number[] {
+  const totalBins = Math.max(1, Math.min(12000, Math.round(duration * peaksPerSec)));
+  const binLen = Math.max(1, Math.floor(mono44k.length / totalBins));
+  const wavePeaks: number[] = new Array(totalBins);
+  let maxPeak = 1e-5;
+  for (let b = 0; b < totalBins; b++) {
+    let m = 0;
+    const s0 = b * binLen;
+    for (let i = s0; i < s0 + binLen && i < mono44k.length; i += 8) {
+      const v = Math.abs(mono44k[i]);
+      if (v > m) m = v;
+    }
+    wavePeaks[b] = m;
+    if (m > maxPeak) maxPeak = m;
+  }
+  for (let i = 0; i < totalBins; i++) wavePeaks[i] = Number((wavePeaks[i] / maxPeak).toFixed(3));
+  return wavePeaks;
+}
+
+/**
+ * Runs ADTOF Frame_RNN directly on an ALREADY-ISOLATED 44.1 kHz mono drum stem
+ * (e.g. produced in-browser by Demucs FT WebGPU) while keeping the activation cache
+ * populated so Studio sensitivity & quantize sliders update instantaneously.
+ */
+export async function transcribeIsolatedDrumsPcmNeuralBrowser(params: {
+  drumsMono44k: Float32Array;
+  songMono44k: Float32Array;
+  duration: number;
+  title: string;
+  artist: string;
+  options: TranscriptionOptions;
+  stems: ProjectData['stems'];
+  description?: string;
+  onProgress?: (pct: number, msg: string) => void;
+}): Promise<ProjectData> {
+  const { drumsMono44k, songMono44k, duration, title, artist, options, stems, description, onProgress } = params;
+  const peaksPerSec = 20;
+  const drumsPeaks = computeWaveformPeaks(drumsMono44k, duration, peaksPerSec);
+  const songPeaks = computeWaveformPeaks(songMono44k, duration, peaksPerSec);
+
+  onProgress?.(5, 'Carregando rede neural ADTOF...');
+  const session = await getAdtofSession();
+
+  onProgress?.(12, 'Extraindo espectrograma do stem isolado de bateria...');
+  const { spec, numFrames, nBins } = await computeAdtofSpectrogram(drumsMono44k, (frac) => {
+    onProgress?.(12 + frac * 30, `Analisando espectrograma da bateria isolada (${Math.round(frac * 100)}%)...`);
+  });
+
+  onProgress?.(44, 'Transcrevendo notas com ADTOF Frame_RNN sobre o stem Demucs...');
+  const activations = await runAdtofOnnxChunked(session, spec, numFrames, nBins, (frac, idx, tot) => {
+    onProgress?.(44 + frac * 46, `Transcrevendo bateria isolada (bloco ${idx}/${tot})...`);
+  });
+
+  onProgress?.(92, 'Estimando BPM e classificando peças de bateria...');
+  await yieldFrame();
+
+  const bpm = estimateBpmFromNeuralActivations(activations, numFrames);
+  const projectId = `demucs_web_${Date.now()}`;
+  const cacheEntry: CachedBrowserActivations = {
+    activations,
+    numFrames,
+    mono44k: drumsMono44k,
+    duration,
+    bpm,
+  };
+  browserActivationsCache.set(projectId, cacheEntry);
+
+  const { events, stats, bpmEvents } = decodeBrowserActivations(cacheEntry, options);
+
+  onProgress?.(100, `Concluído: ${events.length} notas (${bpm} BPM)`);
+
+  return {
+    project_id: projectId,
+    source_type: 'audio',
+    metadata: {
+      title: title.trim() || 'Untitled Track',
+      artist: artist.trim() || 'Unknown Artist',
+      creator: 'Paradiddle Studio (Demucs FT WebGPU + ADTOF)',
+      description:
+        description ||
+        'Bateria separada no navegador com Demucs FT (WebGPU) e transcrita com ADTOF Frame_RNN',
+      length: Number(duration.toFixed(4)),
+      complexity: 3,
+      bpm,
+      calibration_offset_ms: 0,
+      youtube_url: '',
+      youtube_offset_ms: 0,
+    },
+    events,
+    bpm_events: bpmEvents,
+    stems,
+    waveform: {
+      drums: drumsPeaks,
+      song: songPeaks,
+      duration: Number(duration.toFixed(4)),
+      peaks_per_second: peaksPerSec,
+    },
+    options,
+    has_activations: true,
+    stats,
+  };
+}

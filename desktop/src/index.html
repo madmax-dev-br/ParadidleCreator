@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Paradiddle Studio — Quest 3 Sync</title>
+    <title>Paradiddle Studio — Quest 2 / 3 Sync</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -15,18 +15,18 @@
             <circle cx="12" cy="12" r="3.5" fill="#ff4d2e" />
             <path d="M5.5 6.5L18.5 17.5M18.5 6.5L5.5 17.5" stroke="#f4f4f5" stroke-width="1.4" stroke-linecap="round" opacity="0.45" />
           </svg>
-          <span>Paradiddle <small>Quest 3 Sync</small></span>
+          <span>Paradiddle <small>Quest 2 / 3 Sync</small></span>
         </div>
 
         <nav class="tabs">
           <button class="tab active" data-tab="community">Comunidade</button>
           <button class="tab" data-tab="local">Enviar ZIP / Pasta</button>
-          <button class="tab" data-tab="installed">Instaladas no Quest 3</button>
+          <button class="tab" data-tab="installed">Instaladas no Quest</button>
         </nav>
 
         <div class="top-actions">
           <select id="targetMode" class="select" title="Destino de instalação">
-            <option value="quest">Destino: Meta Quest 3 (USB)</option>
+            <option value="quest">Destino: Meta Quest 2 / 3 (USB)</option>
             <option value="pcvr">Destino: PCVR (Documents/Paradiddle/Songs)</option>
           </select>
           <button id="openWebBtn" class="btn-ghost">Abrir Studio Web</button>
@@ -38,7 +38,7 @@
         <div class="usb-left">
           <span id="usbDot" class="dot"></span>
           <div>
-            <div id="usbTitle" class="usb-title">Procurando Meta Quest 3 via USB...</div>
+            <div id="usbTitle" class="usb-title">Procurando Meta Quest 2 / 3 via USB...</div>
             <div id="usbSub" class="usb-sub">Plugue o headset no cabo USB-C com Modo Desenvolvedor ativado.</div>
           </div>
         </div>
@@ -66,7 +66,7 @@
           <div class="drop-title">Arraste um arquivo .zip, pasta de música ou .rlrr aqui</div>
           <div class="drop-sub">
             Exportou um .zip completo com stems OGG do Paradiddle Studio? Solte aqui para enviar direto para
-            <code>/sdcard/Paradiddle/Songs</code> no seu Meta Quest 3.
+            <code>/sdcard/Paradiddle/Songs</code> no seu Meta Quest 2 / Quest 3.
           </div>
           <div class="drop-actions">
             <button id="pickZipBtn" class="btn-primary">Escolher .zip / .rlrr</button>
@@ -79,7 +79,7 @@
       <main id="tab-installed" class="panel">
         <div class="panel-head">
           <div class="installed-info">Pasta no headset: <code>/sdcard/Paradiddle/Songs</code></div>
-          <button id="refreshInstalledBtn" class="btn-ghost">Atualizar Lista do Quest 3</button>
+          <button id="refreshInstalledBtn" class="btn-ghost">Atualizar Lista do Quest</button>
         </div>
         <div id="installedList" class="installed-list"></div>
       </main>

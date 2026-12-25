@@ -146,6 +146,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ isOpen, onClose, reason })
                 </label>
                 <input
                   required
+                  maxLength={40}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="Ex: MadMax Drums"

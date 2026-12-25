@@ -29,6 +29,7 @@ interface TimelineEditorProps {
   onToggleMuteLane: (instrument: CanonicalDrumId) => void;
   loopRange: [number, number] | null;
   onSetLoopRange: (range: [number, number] | null) => void;
+  toolbarPrefix?: React.ReactNode;
 }
 
 const LANE_HEADER_WIDTH = 152;
@@ -53,6 +54,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
   onToggleMuteLane,
   loopRange,
   onSetLoopRange,
+  toolbarPrefix,
 }) => {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
@@ -214,7 +216,7 @@ export const TimelineEditor: React.FC<TimelineEditorProps> = ({
       {/* Slim Flat DAW Toolbar */}
       <div className="h-9 px-3 flex items-center justify-between gap-2 bg-[#111114] border-b border-white/[0.07] text-xs shrink-0 overflow-x-auto">
         <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
-          <span className="text-[11px] font-semibold text-zinc-200">Sequenciador</span>
+          {toolbarPrefix || <span className="text-[11px] font-semibold text-zinc-200">Sequenciador</span>}
           <span className="text-[10px] font-mono tabular-nums text-zinc-500">
             {events.length} notas
           </span>

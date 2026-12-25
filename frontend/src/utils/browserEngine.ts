@@ -3,6 +3,7 @@ import {
   CanonicalDrumId,
   DifficultyName,
   DrumHit,
+  MidiTrackInfo,
   ProjectData,
   SongMetadata,
   TranscriptionOptions,
@@ -239,8 +240,20 @@ export function parseRlrrClient(jsonText: string, fallbackTitle: string): Projec
   };
 }
 
-/** Pure TypeScript Standard MIDI File (Type 0 & Type 1) parser for static GitHub Pages */
-export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): ProjectData {
+interface ParsedMidiTracks {
+  format: number;
+  tpq: number;
+  tempoMap: Array<{ tick: number; sec: number; tempoUs: number }>;
+  tracks: Array<{
+    index: number;
+    name: string;
+    notes: Array<{ tick: number; channel: number; note: number; velocity: number }>;
+    drumNotes: number;
+    isCh10: boolean;
+  }>;
+}
+
+function parseRawMidiBuffer(buffer: ArrayBuffer): ParsedMidiTracks {
   const view = new DataView(buffer);
   let pos = 0;
 
@@ -264,17 +277,19 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
     return val;
   };
 
-  // MThd header
-  if (readUint32() !== 0x4d546864) throw new Error('Arquivo MIDI inválido (header MThd ausente).');
+  if (buffer.byteLength < 14 || readUint32() !== 0x4d546864) {
+    throw new Error('Arquivo MIDI inválido (header MThd ausente).');
+  }
   const hdrLen = readUint32();
   const format = readUint16();
   const numTracks = readUint16();
   const division = readUint16();
   pos = 8 + hdrLen;
-  const tpq = division & 0x7fff;
+  const tpq = Math.max(1, division & 0x7fff);
 
   const tempoChanges: Array<{ tick: number; tempoUs: number }> = [];
-  const rawTrackNotes: Array<Array<{ tick: number; channel: number; note: number; velocity: number }>> = [];
+  const tracks: ParsedMidiTracks['tracks'] = [];
+  const textDecoder = new TextDecoder('utf-8', { fatal: false });
 
   for (let tr = 0; tr < numTracks && pos + 8 <= view.byteLength; tr++) {
     const id = readUint32();
@@ -287,6 +302,7 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
 
     let absTick = 0;
     let runningStatus = 0;
+    let trackName = '';
     const notes: Array<{ tick: number; channel: number; note: number; velocity: number }> = [];
 
     while (pos < end) {
@@ -301,11 +317,14 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
       }
 
       if (status === 0xff) {
+        if (pos >= end) break;
         const metaType = view.getUint8(pos++);
         const metaLen = readVLQ();
         if (metaType === 0x51 && metaLen === 3 && pos + 3 <= end) {
           const tempoUs = (view.getUint8(pos) << 16) | (view.getUint8(pos + 1) << 8) | view.getUint8(pos + 2);
           tempoChanges.push({ tick: absTick, tempoUs });
+        } else if (metaType === 0x03 && metaLen > 0 && pos + metaLen <= end && !trackName) {
+          trackName = textDecoder.decode(new Uint8Array(buffer, pos, metaLen)).trim();
         }
         pos += metaLen;
       } else if (status === 0xf0 || status === 0xf7) {
@@ -314,14 +333,24 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
       } else {
         const type = status & 0xf0;
         const channel = status & 0x0f;
+        if (pos >= end) break;
         const d1 = view.getUint8(pos++);
-        const d2 = type === 0xc0 || type === 0xd0 ? 0 : view.getUint8(pos++);
+        const d2 = type === 0xc0 || type === 0xd0 ? 0 : pos < end ? view.getUint8(pos++) : 0;
         if (type === 0x90 && d2 > 0) {
           notes.push({ tick: absTick, channel, note: d1, velocity: d2 });
         }
       }
     }
-    rawTrackNotes.push(notes);
+
+    const ch9Count = notes.filter((n) => n.channel === 9).length;
+    const gmCount = notes.filter((n) => n.note in MIDI_NOTE_TO_DRUM).length;
+    tracks.push({
+      index: tracks.length,
+      name: trackName || (ch9Count > 0 ? 'Bateria (Canal 10)' : `Trilha ${tracks.length + 1}`),
+      notes,
+      drumNotes: ch9Count > 0 ? notes.filter((n) => n.channel === 9 && n.note in MIDI_NOTE_TO_DRUM).length : gmCount,
+      isCh10: ch9Count > 0,
+    });
     pos = end;
   }
 
@@ -340,6 +369,31 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
     tempoMap.push({ tick: curTick, sec: curSec, tempoUs: curTempo });
   }
 
+  return { format, tpq, tempoMap, tracks };
+}
+
+export function inspectMidiTracksClient(buffer: ArrayBuffer): MidiTrackInfo[] {
+  const parsed = parseRawMidiBuffer(buffer);
+  return parsed.tracks
+    .filter((t) => t.notes.length > 0)
+    .map((t) => ({
+      index: t.index,
+      name: t.name,
+      total_notes: t.notes.length,
+      drum_notes: t.drumNotes,
+      is_channel_10: t.isCh10,
+    }));
+}
+
+/** Pure TypeScript Standard MIDI File (Type 0 & Type 1) parser for static GitHub Pages */
+export function parseMidiClient(
+  buffer: ArrayBuffer,
+  fallbackTitle: string,
+  preferredTrackIndex?: number,
+  customArtist?: string,
+): ProjectData {
+  const { format, tpq, tempoMap, tracks } = parseRawMidiBuffer(buffer);
+
   const tickToSec = (t: number) => {
     let idx = 0;
     for (let i = 0; i < tempoMap.length - 1; i++) {
@@ -350,19 +404,23 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
     return base.sec + ((t - base.tick) / tpq) * (base.tempoUs / 1e6);
   };
 
-  // Pick track with most drum notes (channel 9 / GM drum notes)
-  let bestNotes = rawTrackNotes[0] || [];
-  let bestScore = -1;
-  for (const tr of rawTrackNotes) {
-    const ch9 = tr.filter((n) => n.channel === 9).length;
-    const gm = tr.filter((n) => n.note in MIDI_NOTE_TO_DRUM).length;
-    const score = ch9 * 4 + gm;
-    if (score > bestScore) {
-      bestScore = score;
-      bestNotes = tr;
+  let chosen =
+    typeof preferredTrackIndex === 'number'
+      ? tracks.find((t) => t.index === preferredTrackIndex)
+      : undefined;
+
+  if (!chosen) {
+    let bestScore = -1;
+    for (const tr of tracks) {
+      const score = (tr.isCh10 ? 1000 : 0) + tr.drumNotes * 4 + tr.notes.length * 0.01;
+      if (score > bestScore) {
+        bestScore = score;
+        chosen = tr;
+      }
     }
   }
 
+  const bestNotes = chosen?.notes || [];
   const hasCh9 = bestNotes.some((n) => n.channel === 9);
   const hits: DrumHit[] = [];
   for (const n of bestNotes) {
@@ -391,8 +449,8 @@ export function parseMidiClient(buffer: ArrayBuffer, fallbackTitle: string): Pro
     source_type: 'midi',
     metadata: {
       title: fallbackTitle,
-      artist: 'MIDI Import',
-      creator: 'ParadidleCreator',
+      artist: customArtist?.trim() || 'MIDI Import',
+      creator: 'Paradiddle Studio',
       description: 'Imported MIDI in browser',
       length,
       complexity: 3,

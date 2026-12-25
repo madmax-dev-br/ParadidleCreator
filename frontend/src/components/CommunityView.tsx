@@ -129,8 +129,8 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
               Partituras da Comunidade
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-              Abra qualquer música para assistir a bateria e as notas em 3D aqui mesmo, avaliar, comentar, baixar o{' '}
-              <code className="text-zinc-300">.zip</code> ou enviar direto por USB para o Meta Quest 3.
+              Abra qualquer música para assistir a bateria e a partitura em 3D aqui mesmo, avaliar, comentar, baixar o{' '}
+              <code className="text-zinc-300">.zip</code> ou enviar direto por USB para o Meta Quest 2 / Quest 3.
             </p>
           </div>
 
@@ -350,10 +350,10 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
                       <button
                         onClick={() => onSendToQuestApp(song)}
                         className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-zinc-300 hover:text-white text-[11px] font-medium transition"
-                        title="Enviar para o App Desktop (Meta Quest 3)"
+                        title="Enviar para o App Desktop (Meta Quest 2 / 3 / 3S)"
                       >
                         <Usb className="w-3.5 h-3.5" />
-                        Quest 3
+                        Quest 2 / 3
                       </button>
                     </div>
                   </div>

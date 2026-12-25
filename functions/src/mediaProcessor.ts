@@ -12,9 +12,11 @@ import { CANONICAL_DRUM_IDS, CompactEvent } from './validation';
 
 const execFileAsync = promisify(execFile);
 
-export const MAX_AUDIO_UPLOAD_BYTES = 25 * 1024 * 1024; // 25 MB
-export const MAX_MIDI_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_AUDIO_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_MIDI_UPLOAD_BYTES = 1 * 1024 * 1024; // 1 MB
 export const MAX_COVER_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB before 400x400 resize
+export const MAX_SONG_DURATION_SEC = 720; // 12 minutes max
+const MAX_RLRR_JSON_CHARS = 2_000_000; // 2 MB anti-DoS cap
 
 function getFfmpegBinary(): string {
   if (!ffmpegPath || typeof ffmpegPath !== 'string') {
@@ -73,7 +75,7 @@ export async function transcodeAudioToParadiddleOgg(
     throw new HttpsError('invalid-argument', 'Arquivo de áudio vazio.');
   }
   if (inputBuf.length > MAX_AUDIO_UPLOAD_BYTES) {
-    throw new HttpsError('invalid-argument', 'Arquivo de áudio excede o limite máximo de 25 MB.');
+    throw new HttpsError('invalid-argument', 'Arquivo de áudio excede o limite máximo de 20 MB.');
   }
 
   const ff = getFfmpegBinary();
@@ -87,6 +89,12 @@ export async function transcodeAudioToParadiddleOgg(
   try {
     await fs.writeFile(inPath, inputBuf);
     const durationSec = await probeDurationSeconds(ff, inPath);
+    if (durationSec > MAX_SONG_DURATION_SEC) {
+      throw new HttpsError(
+        'invalid-argument',
+        `A música tem ${(durationSec / 60).toFixed(1)} min e excede o limite máximo de ${Math.round(MAX_SONG_DURATION_SEC / 60)} minutos.`,
+      );
+    }
 
     let songOgg: Buffer;
     if (isOggVorbisBuffer(inputBuf)) {
@@ -126,7 +134,7 @@ export async function transcodeAudioToParadiddleOgg(
     }
 
     if (songOgg.length > MAX_AUDIO_UPLOAD_BYTES) {
-      throw new HttpsError('invalid-argument', 'Áudio convertido (.ogg) excede o limite máximo de 25 MB.');
+      throw new HttpsError('invalid-argument', 'Áudio convertido (.ogg) excede o limite máximo de 20 MB.');
     }
 
     let previewOgg: Buffer | null = null;
@@ -588,8 +596,8 @@ export function buildChartFromSections(
 
           const t = Number((barStart + step * stepDurationSec).toFixed(4));
           events.push({ t, i: inst, v: vel, l: 0 });
-          if (events.length > 18_000) {
-            throw new HttpsError('invalid-argument', 'Partitura gerada excedeu o limite de 18.000 notas.');
+          if (events.length > 12_000) {
+            throw new HttpsError('invalid-argument', 'Partitura gerada excedeu o limite de 12.000 notas.');
           }
         }
       }
@@ -624,6 +632,9 @@ export function parseRlrrJsonPayload(rlrrJson: string): {
   duration?: number;
   bpm?: number;
 } {
+  if (typeof rlrrJson !== 'string' || rlrrJson.length > MAX_RLRR_JSON_CHARS) {
+    throw new HttpsError('invalid-argument', 'Arquivo .rlrr excede o limite máximo permitido (2 MB).');
+  }
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(rlrrJson) as Record<string, unknown>;

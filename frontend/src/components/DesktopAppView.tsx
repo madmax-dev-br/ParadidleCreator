@@ -37,27 +37,27 @@ const APP_SCREENSHOTS: AppScreenshotItem[] = [
     badge: 'Comunidade · 1 clique',
     title: 'Catálogo ao vivo e envio USB automático',
     description:
-      'Detecta o Meta Quest 3 assim que você pluga o cabo USB-C, exibe o catálogo da comunidade e envia partitura, áudio OGG e capa em 1 clique.',
+      'Detecta o Meta Quest 2, Quest 3 ou Quest 3S assim que você pluga o cabo USB-C, exibe o catálogo da comunidade e envia partitura, áudio OGG e capa em 1 clique.',
     src: `${BASE_URL}screenshots/quest-sync-community.webp`,
-    alt: 'Print do Paradiddle Studio Quest 3 Sync na aba Comunidade com o headset conectado via USB',
+    alt: 'Print do Paradiddle Studio Quest Sync na aba Comunidade com o headset conectado via USB',
   },
   {
     id: 'local',
     badge: 'Drag & Drop · USB ou PCVR',
     title: 'Arraste .zip, pasta ou .rlrr direto no app',
     description:
-      'Exportou uma música do Studio 3D ou baixou um pacote .zip? Solte na área de envio para instalar no Quest 3 ou na pasta PCVR.',
+      'Exportou uma música do Studio 3D ou baixou um pacote .zip? Solte na área de envio para instalar no Meta Quest 2 / Quest 3 (USB) ou na pasta PCVR.',
     src: `${BASE_URL}screenshots/quest-sync-local.webp`,
-    alt: 'Print da aba Enviar ZIP / Pasta no Paradiddle Studio Quest 3 Sync',
+    alt: 'Print da aba Enviar ZIP / Pasta no Paradiddle Studio Quest Sync',
   },
   {
     id: 'installed',
     badge: 'Headset Manager',
-    title: 'Gerencie as músicas instaladas no Quest 3',
+    title: 'Gerencie as músicas instaladas no Quest 2 / 3',
     description:
       'Liste todas as pastas dentro de /sdcard/Paradiddle/Songs em tempo real e remova faixas do headset sem precisar navegar por arquivos manualmente.',
     src: `${BASE_URL}screenshots/quest-sync-installed.webp`,
-    alt: 'Print da aba Instaladas no Quest 3 listando músicas em /sdcard/Paradiddle/Songs',
+    alt: 'Print da aba Instaladas no Quest listando músicas em /sdcard/Paradiddle/Songs',
   },
 ];
 
@@ -95,7 +95,7 @@ export const DesktopAppView: React.FC = () => {
         <section className="space-y-4 pb-6 border-b border-white/[0.08]">
           <div className="inline-flex items-center gap-2 text-[11px] font-mono uppercase tracking-wider text-zinc-500">
             <HardDriveDownload className="w-3.5 h-3.5 text-[#ff4d2e]" />
-            Meta Quest 3 &amp; PCVR · Instalação de Músicas
+            Meta Quest 2, Quest 3, Quest 3S &amp; PCVR · Instalação de Músicas
           </div>
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="space-y-2 max-w-2xl">
@@ -103,8 +103,9 @@ export const DesktopAppView: React.FC = () => {
                 Como instalar músicas no Paradiddle
               </h1>
               <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed">
-                Escolha o jeito mais prático para você: envie em 1 clique usando o <b>App Desktop Quest 3</b> ou faça a{' '}
-                <b>instalação manual</b> copiando a pasta do <code className="text-zinc-200">.zip</code> pelo cabo USB.
+                Compatível com <b>Meta Quest 2, Quest 3, Quest 3S e PCVR</b>. Envie em 1 clique usando o{' '}
+                <b>App Desktop Quest Sync</b> ou faça a <b>instalação manual</b> copiando a pasta do{' '}
+                <code className="text-zinc-200">.zip</code> pelo cabo USB.
               </p>
             </div>
 
@@ -120,7 +121,7 @@ export const DesktopAppView: React.FC = () => {
                 }`}
               >
                 <Usb className="w-3.5 h-3.5" />
-                Com App Quest 3
+                Com App Quest 2 / 3
               </button>
               <button
                 type="button"
@@ -144,7 +145,7 @@ export const DesktopAppView: React.FC = () => {
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Baixar Paradiddle Studio Quest 3 Sync (Gratuito)
+                  Baixar Paradiddle Studio Quest Sync — Quest 2 / 3 / 3S (Gratuito)
                 </h2>
                 <span className="text-[11px] text-emerald-400 font-mono">Recomendado · 1 clique</span>
               </div>
@@ -196,7 +197,7 @@ export const DesktopAppView: React.FC = () => {
             <section className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Veja o App Quest 3 Sync por dentro
+                  Veja o App Quest Sync (Quest 2 / 3 / 3S) por dentro
                 </h2>
                 <span className="text-[11px] text-zinc-500">
                   Clique nos recursos abaixo ou na imagem para ampliar
@@ -309,24 +310,24 @@ export const DesktopAppView: React.FC = () => {
             {/* 3-Step Plug & Play Guide */}
             <section className="space-y-4">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Como configurar o Meta Quest 3 (leva 1 minuto)
+                Como configurar o Meta Quest 2 / Quest 3 / 3S (leva 1 minuto)
               </h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {[
                   {
                     step: '01',
                     title: 'Ative o Modo Desenvolvedor',
-                    body: 'No app Meta Horizon no celular, vá em Dispositivos → Meta Quest 3 → Configurações do Headset → Modo de Desenvolvedor e ative a chave.',
+                    body: 'No app Meta Horizon no celular, vá em Dispositivos → seu Meta Quest 2 / 3 / 3S → Configurações do Headset → Modo de Desenvolvedor e ative a chave.',
                   },
                   {
                     step: '02',
                     title: 'Plugue o cabo USB-C e aceite no visor',
-                    body: 'Conecte o Quest 3 ao PC/Mac. Coloque o headset e clique em "Permitir depuração USB (Sempre permitir neste computador)".',
+                    body: 'Conecte o Quest 2 ou Quest 3 ao PC/Mac. Coloque o headset e clique em "Permitir depuração USB (Sempre permitir neste computador)".',
                   },
                   {
                     step: '03',
                     title: 'Envie em 1 clique',
-                    body: 'O indicador no app fica verde ("Meta Quest 3 conectado"). Clique em "Quest 3" em qualquer música do site ou arraste um .zip direto no app.',
+                    body: 'O indicador no app fica verde ("Meta Quest conectado"). Clique em "Quest 2 / 3" em qualquer música do site ou arraste um .zip direto no app.',
                   },
                 ].map((s) => (
                   <div
@@ -353,14 +354,14 @@ export const DesktopAppView: React.FC = () => {
               <div className="flex items-start gap-2.5">
                 <FolderSync className="w-4 h-4 text-zinc-200 shrink-0 mt-0.5" />
                 <div>
-                  <b className="text-zinc-200">Gerenciador do Quest 3:</b> veja todas as músicas já instaladas no
+                  <b className="text-zinc-200">Gerenciador do Quest 2 / 3:</b> veja todas as músicas já instaladas no
                   headset e remova ou atualize quando quiser.
                 </div>
               </div>
               <div className="flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-zinc-200 shrink-0 mt-0.5" />
                 <div>
-                  <b className="text-zinc-200">Suporta PCVR também:</b> além de USB ADB no Quest 3, instala direto em{' '}
+                  <b className="text-zinc-200">Suporta PCVR também:</b> além de USB ADB no Meta Quest 2, 3 e 3S, instala direto em{' '}
                   <code>Documents/Paradiddle/Songs</code>.
                 </div>
               </div>
@@ -375,10 +376,10 @@ export const DesktopAppView: React.FC = () => {
                   <Cable className="w-4 h-4 text-[#ff4d2e]" />
                   <div>
                     <h2 className="text-sm font-semibold text-zinc-100">
-                      Meta Quest 3 / Quest 2 (Standalone via Cabo USB-C)
+                      Meta Quest 2 / Quest 3 / Quest 3S (Standalone via Cabo USB-C)
                     </h2>
                     <p className="text-[11px] text-zinc-500">
-                      Não precisa instalar o App Quest 3 — copie a pasta extraída diretamente para o headset.
+                      Funciona igual no Quest 2, Quest 3 e Quest 3S — copie a pasta extraída diretamente para o headset.
                     </p>
                   </div>
                 </div>
@@ -405,18 +406,18 @@ export const DesktopAppView: React.FC = () => {
                   },
                   {
                     step: '02',
-                    title: 'Plugue o Quest 3 e permita acesso aos arquivos',
-                    body: 'Conecte o headset ao PC/Mac via cabo USB-C. Coloque o Quest 3 e clique na notificação "USB detectado — clique para permitir acesso aos arquivos".',
+                    title: 'Plugue o Quest 2 / 3 e permita acesso aos arquivos',
+                    body: 'Conecte o headset ao PC/Mac via cabo USB-C. Coloque o Quest e clique na notificação "USB detectado — clique para permitir acesso aos arquivos".',
                   },
                   {
                     step: '03',
                     title: 'Abra a pasta Paradiddle/Songs do headset',
-                    body: 'No Windows: Explorador de Arquivos → Quest 3 → Armazenamento interno compartilhado → Paradiddle → Songs. No Mac: use o OpenMTP (gratuito) ou SideQuest para abrir /Paradiddle/Songs.',
+                    body: 'No Windows: Explorador de Arquivos → Quest 2 / Quest 3 → Armazenamento interno compartilhado → Paradiddle → Songs. No Mac: use o OpenMTP (gratuito) ou SideQuest para abrir /Paradiddle/Songs.',
                   },
                   {
                     step: '04',
                     title: 'Cole a pasta extraída e abra o jogo',
-                    body: 'Copie a pasta inteira da música para dentro de Songs (se a pasta Songs ainda não existir, crie uma com esse nome exato). Abra o Paradiddle no Quest 3 e a música já aparece em Songs!',
+                    body: 'Copie a pasta inteira da música para dentro de Songs (se a pasta Songs ainda não existir, crie uma com esse nome exato). Abra o Paradiddle no seu Quest 2 / 3 e a música já aparece em Songs!',
                   },
                 ].map((s) => (
                   <div
@@ -502,7 +503,7 @@ export const DesktopAppView: React.FC = () => {
                     devem ficar diretamente dentro da pasta da música.
                   </li>
                   <li>
-                    • <b className="text-zinc-200">Não apareceu no Quest 3?</b> confira se o cabo USB é de dados (alguns
+                    • <b className="text-zinc-200">Não apareceu no Quest 2 / 3?</b> confira se o cabo USB é de dados (alguns
                     cabos só carregam) e se você clicou em <i>Permitir</i> dentro do visor.
                   </li>
                 </ul>

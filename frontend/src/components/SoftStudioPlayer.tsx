@@ -11,11 +11,13 @@ import { resolveStemUrl } from '../utils/apiBase';
 import { drumSynth } from '../audio/DrumSynthEngine';
 import { stemPlayer } from '../audio/StemPlayer';
 import { DrumStage3D, DrumStage3DHandle } from './DrumStage3D';
+import { DrumSheetMusic } from './DrumSheetMusic';
 
 interface SoftStudioPlayerProps {
   project: ProjectData;
   initialDifficulty?: DifficultyName;
   availableDifficulties?: DifficultyName[];
+  showSheetMusic?: boolean;
 }
 
 const EMPTY_MUTED_LANES = new Set<CanonicalDrumId>();
@@ -45,6 +47,7 @@ export const SoftStudioPlayer: React.FC<SoftStudioPlayerProps> = ({
   project,
   initialDifficulty = 'Expert',
   availableDifficulties,
+  showSheetMusic = true,
 }) => {
   const [difficulty, setDifficulty] = useState<DifficultyName>(initialDifficulty);
 
@@ -277,8 +280,9 @@ export const SoftStudioPlayer: React.FC<SoftStudioPlayerProps> = ({
   const progressPct = Math.max(0, Math.min(100, (displayTime / duration) * 100));
 
   return (
-    <div className="rounded-xl overflow-hidden bg-[#111114] border border-white/[0.09] flex flex-col">
-      {/* Embedded 3D Drum Stage */}
+    <div className="space-y-5">
+      <div className="rounded-xl overflow-hidden bg-[#111114] border border-white/[0.09] flex flex-col">
+        {/* Embedded 3D Drum Stage */}
       <div className="h-[370px] sm:h-[430px] relative">
         <DrumStage3D
           ref={stageRef}
@@ -376,6 +380,21 @@ export const SoftStudioPlayer: React.FC<SoftStudioPlayerProps> = ({
           </button>
         </div>
       </div>
+      </div>
+
+      {/* Live-Synced Percussion Sheet Music (Partitura de Bateria) */}
+      {showSheetMusic && (
+        <DrumSheetMusic
+          events={activeEvents}
+          metadata={project.metadata}
+          difficulty={difficulty}
+          currentTimeRef={visualTimeRef}
+          isPlaying={isPlaying}
+          variant="sheet"
+          onSeek={seekTo}
+          onPreviewHit={handlePadHit}
+        />
+      )}
     </div>
   );
 };

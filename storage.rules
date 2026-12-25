@@ -21,20 +21,28 @@ service firebase.storage {
   match /b/{bucket}/o {
 
     function isValidAudioFile(fileName) {
-      return fileName in [
-        'song.ogg', 'drums.ogg', 'preview.ogg',
-        'song.mp3', 'song.wav', 'song.m4a', 'drums.mp3'
-      ] &&
-      request.resource.size > 0 &&
-      request.resource.size <= 25 * 1024 * 1024 &&
-      request.resource.contentType != null &&
-      request.resource.contentType.matches('^audio/.*');
+      return (
+        fileName in [
+          'song.ogg', 'drums.ogg',
+          'song.mp3', 'song.wav', 'song.m4a', 'drums.mp3'
+        ] &&
+        request.resource.size > 0 &&
+        request.resource.size <= 20 * 1024 * 1024 &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('^audio/.*')
+      ) || (
+        fileName == 'preview.ogg' &&
+        request.resource.size > 0 &&
+        request.resource.size <= 3 * 1024 * 1024 &&
+        request.resource.contentType != null &&
+        request.resource.contentType.matches('^audio/.*')
+      );
     }
 
     function isValidMidiFile(fileName) {
       return fileName == 'original.mid' &&
       request.resource.size > 0 &&
-      request.resource.size <= 2 * 1024 * 1024 &&
+      request.resource.size <= 1 * 1024 * 1024 &&
       request.resource.contentType != null &&
       request.resource.contentType in [
         'audio/midi',
@@ -70,6 +78,12 @@ service firebase.storage {
 
     // Public profile avatars written EXCLUSIVELY by the moderated updateUserProfile Cloud Function (Admin SDK)
     match /avatars/{fileName} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // Public read-only AI ONNX models (e.g. htdemucs_ft_drums_fp16.onnx) hosted for in-browser WebGPU inference
+    match /models/{fileName} {
       allow read: if true;
       allow write: if false;
     }

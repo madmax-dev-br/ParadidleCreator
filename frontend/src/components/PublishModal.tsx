@@ -34,8 +34,10 @@ import { parseMidiClient, parseRlrrClient } from '../utils/browserEngine';
 import {
   formatBytesCompact,
   getProjectMedia,
+  MAX_SONG_DURATION_SEC,
   MAX_STORAGE_AUDIO_BYTES,
   MAX_STORAGE_MIDI_BYTES,
+  MAX_TEXT_LIMITS,
 } from '../utils/localMediaStore';
 import { apiUrl } from '../utils/apiBase';
 
@@ -132,7 +134,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setDescription(project.metadata.description || '');
         setYoutubeUrl(project.metadata.youtube_url || '');
         setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
-        setCoverDataUrl('');
+        setCoverDataUrl(localMedia?.coverDataUrl || '');
         setChangelog('');
       }
       setCustomEvents(null);
@@ -203,7 +205,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     try {
       if (file.name.toLowerCase().endsWith('.mid') || file.name.toLowerCase().endsWith('.midi')) {
         if (file.size > MAX_STORAGE_MIDI_BYTES) {
-          setError('Arquivo MIDI excede o limite de 2 MB.');
+          setError('Arquivo MIDI excede o limite de 1 MB.');
           return;
         }
         const parsed = parseMidiClient(await file.arrayBuffer(), file.name.replace(/\.[^.]+$/, ''));
@@ -228,7 +230,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     if (!file) return;
     setError(null);
     if (file.size > MAX_STORAGE_AUDIO_BYTES) {
-      setError('O arquivo de áudio excede o limite máximo de 25 MB.');
+      setError('O arquivo de áudio excede o limite máximo de 20 MB.');
       return;
     }
     setAttachedAudioFile(file);
@@ -238,7 +240,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     if (!file) return;
     setError(null);
     if (file.size > MAX_STORAGE_MIDI_BYTES) {
-      setError('O arquivo MIDI excede o limite máximo de 2 MB.');
+      setError('O arquivo MIDI excede o limite máximo de 1 MB.');
       return;
     }
     setAttachedMidiFile(file);
@@ -279,7 +281,9 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         }
       }
 
-      if (project.stems?.preview) {
+      if (localMedia?.previewBlob) {
+        out.previewBlob = localMedia.previewBlob;
+      } else if (project.stems?.preview) {
         const resp = await fetch(apiUrl(project.stems.preview));
         if (resp.ok) {
           out.previewBlob = await resp.blob();
@@ -328,6 +332,14 @@ export const PublishModal: React.FC<PublishModalProps> = ({
     }
     if (!title.trim() || !artist.trim()) {
       setError('Informe o título e o artista da música.');
+      return;
+    }
+    if ((project.metadata.length || 0) > MAX_SONG_DURATION_SEC) {
+      setError(`A música excede o limite máximo de ${Math.round(MAX_SONG_DURATION_SEC / 60)} minutos.`);
+      return;
+    }
+    if (!isEditing && quota && quota.dailyRemaining <= 0) {
+      setError(`Você atingiu o limite diário de ${quota.dailyLimit} subidas por dia. Tente novamente amanhã.`);
       return;
     }
 
@@ -463,7 +475,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             <p className="text-[11px] text-zinc-500 mt-0.5">
               {isEditing
                 ? 'Apenas partitura, capa e detalhes são versionados — o áudio original (.ogg) permanece protegido.'
-                : 'Partitura, capa e áudio (.ogg) validados automaticamente e salvos no Firebase para tocar no Studio 3D e Quest 3.'}
+                : 'Partitura, capa e áudio (.ogg) validados automaticamente e salvos no Firebase para tocar no Studio 3D e Quest 2 / 3.'}
             </p>
           </div>
           <button
@@ -591,11 +603,13 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               <div className="space-y-2.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                      Título da Música *
+                    <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                      <span>Título da Música *</span>
+                      <span className="font-mono">{title.length}/{MAX_TEXT_LIMITS.title}</span>
                     </label>
                     <input
                       required
+                      maxLength={MAX_TEXT_LIMITS.title}
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder="Ex: Master of Puppets"
@@ -603,11 +617,13 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                     />
                   </div>
                   <div>
-                    <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                      Artista / Banda *
+                    <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                      <span>Artista / Banda *</span>
+                      <span className="font-mono">{artist.length}/{MAX_TEXT_LIMITS.artist}</span>
                     </label>
                     <input
                       required
+                      maxLength={MAX_TEXT_LIMITS.artist}
                       value={artist}
                       onChange={(e) => setArtist(e.target.value)}
                       placeholder="Ex: Metallica"
@@ -618,10 +634,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                      Álbum
+                    <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                      <span>Álbum</span>
+                      <span className="font-mono">{album.length}/{MAX_TEXT_LIMITS.album}</span>
                     </label>
                     <input
+                      maxLength={MAX_TEXT_LIMITS.album}
                       value={album}
                       onChange={(e) => setAlbum(e.target.value)}
                       placeholder="Ex: Master of Puppets"
@@ -713,11 +731,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             {/* Changelog input (Edit Mode Only) */}
             {isEditing && (
               <div>
-                <label className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-                  O que mudou nesta versão? (Changelog)
+                <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                  <span>O que mudou nesta versão? (Changelog)</span>
+                  <span className="font-mono">{changelog.length}/{MAX_TEXT_LIMITS.changelog}</span>
                 </label>
                 <input
-                  maxLength={240}
+                  maxLength={MAX_TEXT_LIMITS.changelog}
                   value={changelog}
                   onChange={(e) => setChangelog(e.target.value)}
                   placeholder="Ex: Corrigi a virada dos tons no refrão e ajustei BPM"
@@ -770,7 +789,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                   <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                     Arquivos no Firebase Storage (Áudio / MIDI)
                   </span>
-                  <span className="text-[10px] font-mono text-zinc-500">MP3/OGG/WAV até 25 MB · MIDI até 2 MB</span>
+                  <span className="text-[10px] font-mono text-zinc-500">MP3/OGG/WAV até 20 MB (12 min) · MIDI até 1 MB</span>
                 </div>
 
                 {/* Audio row */}
@@ -880,11 +899,13 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
-                Detalhes / Notas do Charter (sem links ou palavrões)
+              <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-500 mb-1">
+                <span>Detalhes / Notas do Charter (sem links ou palavrões)</span>
+                <span className="font-mono">{description.length}/{MAX_TEXT_LIMITS.description}</span>
               </label>
               <textarea
                 rows={2}
+                maxLength={MAX_TEXT_LIMITS.description}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Ex: Transcrição completa com viradas nos 3 tons, afinação original e acentos de crash..."
@@ -924,7 +945,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
                 </span>
                 {quota && !isEditing && (
                   <span className="text-[10px] font-mono text-zinc-500">
-                    Cota: {quota.songsPublished}/{quota.maxSongs} músicas · {quota.hourlyRemaining}/{quota.hourlyLimit} envios/h
+                    Cota: {quota.songsPublished}/{quota.maxSongs} músicas · {quota.dailyUsed}/{quota.dailyLimit} envios hoje · {quota.hourlyRemaining}/{quota.hourlyLimit} nesta hora
                   </span>
                 )}
               </div>

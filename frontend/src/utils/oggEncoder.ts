@@ -39,7 +39,7 @@ export async function isOggVorbisBlob(blob: Blob): Promise<boolean> {
 }
 
 /** Decode any browser-supported audio (MP3, WAV, M4A, FLAC, OGG) into exact 44.1kHz stereo PCM */
-async function decodeTo44kStereo(blob: Blob): Promise<{ left: Float32Array; right: Float32Array }> {
+export async function decodeTo44kStereo(blob: Blob): Promise<{ left: Float32Array; right: Float32Array }> {
   const ctx = drumSynth.ensureContext();
   const ab = await blob.arrayBuffer();
   const decoded = await ctx.decodeAudioData(ab.slice(0));
@@ -67,7 +67,7 @@ async function decodeTo44kStereo(blob: Blob): Promise<{ left: Float32Array; righ
 }
 
 /** Encode 44.1kHz stereo Float32 PCM arrays to an Ogg Vorbis Blob asynchronously */
-async function encodeStereoPcmToOgg(
+export async function encodeStereoPcmToOgg(
   left: Float32Array,
   right: Float32Array,
   vbrQuality = 5,
@@ -104,7 +104,7 @@ async function encodeStereoPcmToOgg(
 }
 
 /** Build a smooth 25-second preview slice (fade-in 1.5s, fade-out 2.0s) for Paradiddle VR song menu */
-async function createPreviewOggFromStereo(
+export async function createPreviewOggFromStereo(
   left: Float32Array,
   right: Float32Array,
 ): Promise<Blob> {

@@ -51,7 +51,7 @@ export const QuestAppLaunchModal: React.FC<QuestAppLaunchModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-zinc-100">
-                App Desktop Quest 3 não encontrado
+                App Desktop Quest 2 / 3 não encontrado
               </h2>
               <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
                 Não foi possível abrir <span className="text-zinc-200 font-medium">{song.title}</span> no app local.
@@ -73,18 +73,18 @@ export const QuestAppLaunchModal: React.FC<QuestAppLaunchModalProps> = ({
             <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <span>
               O navegador tentou acionar o protocolo <code className="font-mono text-[11px] text-amber-100">paradiddle-studio://</code>,
-              mas o aplicativo <b>Paradiddle Studio Quest 3 Sync</b> parece não estar instalado neste computador.
+              mas o aplicativo <b>Paradiddle Studio Quest Sync (Quest 2 / 3 / 3S)</b> parece não estar instalado neste computador.
             </span>
           </div>
 
           {/* What is the app? */}
           <div className="space-y-2.5">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              Para que serve o App Quest 3?
+              Para que serve o App Quest Sync?
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
               É o aplicativo gratuito oficial do <b>Paradiddle Studio</b> para <b>Windows e macOS</b> que envia
-              partituras da comunidade direto para o seu Meta Quest 3 pelo cabo USB — sem terminal e sem precisar copiar pastas manualmente.
+              partituras da comunidade direto para o seu <b>Meta Quest 2, Quest 3 ou Quest 3S</b> pelo cabo USB — sem terminal e sem precisar copiar pastas manualmente.
             </p>
 
             <div className="rounded-lg bg-[#09090b] border border-white/[0.07] p-3 space-y-2 text-xs text-zinc-400">
@@ -100,7 +100,7 @@ export const QuestAppLaunchModal: React.FC<QuestAppLaunchModalProps> = ({
                 <FolderSync className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
                 <span>
                   <b className="text-zinc-200">Plug &amp; Play com ADB automático:</b> basta ativar o Modo Desenvolvedor no
-                  Quest 3 e plugar o cabo USB-C — o app baixa o ADB oficial do Google sozinho se precisar.
+                  Quest 2 / 3 e plugar o cabo USB-C — o app baixa o ADB oficial do Google sozinho se precisar.
                 </span>
               </div>
               <div className="flex items-start gap-2">

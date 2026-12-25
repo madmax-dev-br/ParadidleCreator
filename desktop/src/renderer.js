@@ -39,16 +39,16 @@ async function refreshUsb() {
 
   if (!info.adbInstalled) {
     usbTitle.textContent = "ADB não encontrado neste computador";
-    usbSub.textContent = "Clique em 'Baixar ADB Oficial' para configurar o envio USB ao Meta Quest 3 automaticamente.";
+    usbSub.textContent = "Clique em 'Baixar ADB Oficial' para configurar o envio USB ao Meta Quest 2 / 3 automaticamente.";
   } else if (info.status === "connected" && info.activeDevice) {
     usbTitle.textContent = `${info.activeDevice.model} conectado via USB`;
     usbSub.textContent = `Pronto para instalar músicas direto em /sdcard/Paradiddle/Songs (${info.activeDevice.serial})`;
   } else if (info.status === "unauthorized") {
-    usbTitle.textContent = "Quest 3 detectado — aguardando permissão USB";
+    usbTitle.textContent = "Meta Quest detectado — aguardando permissão USB";
     usbSub.textContent = "Coloque o headset e aceite o aviso 'Permitir depuração USB' no visor.";
   } else {
-    usbTitle.textContent = "Nenhum Meta Quest 3 conectado";
-    usbSub.textContent = "Conecte o Quest 3 no cabo USB-C com o Modo Desenvolvedor ativado (ou troque o destino para PCVR).";
+    usbTitle.textContent = "Nenhum Meta Quest 2 / 3 conectado";
+    usbSub.textContent = "Conecte o Quest 2 ou Quest 3 no cabo USB-C com o Modo Desenvolvedor ativado (ou troque o destino para PCVR).";
   }
 }
 
@@ -95,7 +95,7 @@ function renderCommunity() {
         <div class="card-title">${escapeHtml(song.title || "Untitled")}</div>
         <div class="card-sub">${escapeHtml(song.artist || "Unknown")}${song.album ? ` · ${escapeHtml(song.album)}` : ""}</div>
         <div class="card-meta">${Math.round(song.bpm || 120)} BPM · ${song.noteCount || 0} notas · ${escapeHtml(song.difficulty || "Expert")}</div>
-        <button class="btn-accent" style="margin-top:auto">Enviar para Quest 3</button>
+        <button class="btn-accent" style="margin-top:auto">Enviar para Quest 2 / 3</button>
       </div>
     `;
     card.querySelector("button").addEventListener("click", async (e) => {
@@ -112,7 +112,7 @@ function renderCommunity() {
         showLog(`Erro: ${err.message}`, "error");
       } finally {
         btn.disabled = false;
-        btn.textContent = "Enviar para Quest 3";
+        btn.textContent = "Enviar para Quest 2 / 3";
       }
     });
     communityGrid.appendChild(card);
@@ -154,7 +154,7 @@ dropzone.addEventListener("drop", async (e) => {
       filePath,
       targetMode: targetModeEl.value
     });
-    showLog(`Enviado para o Quest 3: ${res.folderName} → ${res.installedPath}`, "success");
+    showLog(`Enviado para o Quest: ${res.folderName} → ${res.installedPath}`, "success");
   } catch (err) {
     showLog(`Erro ao enviar: ${err.message}`, "error");
   }
@@ -180,11 +180,11 @@ document.getElementById("pickFolderBtn").addEventListener("click", async () => {
 
 // Installed Quest 3 Songs
 async function refreshInstalled() {
-  installedList.innerHTML = `<div class="empty-box">Lendo /sdcard/Paradiddle/Songs no Meta Quest 3...</div>`;
+  installedList.innerHTML = `<div class="empty-box">Lendo /sdcard/Paradiddle/Songs no Meta Quest 2 / 3...</div>`;
   try {
     const res = await window.questSync.listQuestSongs();
     if (!res.connected) {
-      installedList.innerHTML = `<div class="empty-box">Conecte seu Meta Quest 3 via USB para listar as músicas instaladas.</div>`;
+      installedList.innerHTML = `<div class="empty-box">Conecte seu Meta Quest 2 ou Quest 3 via USB para listar as músicas instaladas.</div>`;
       return;
     }
     if (!res.songs.length) {

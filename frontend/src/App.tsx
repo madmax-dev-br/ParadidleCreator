@@ -11,8 +11,10 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Mic,
   PanelLeftClose,
   PanelLeftOpen,
+  Square,
   Upload,
   UserCircle2,
   X,
@@ -32,7 +34,8 @@ import {
 } from './types/paradiddle';
 import { DEMO_PROJECTS } from './utils/demoCharts';
 import { KEY_TO_DRUM, MIDI_NOTE_TO_DRUM } from './utils/drumKitConfig';
-import { filterDifficultyShared } from './utils/browserEngine';
+import { filterDifficultyShared, parseMidiClient } from './utils/browserEngine';
+import { getProjectMedia, MAX_SONG_DURATION_SEC } from './utils/localMediaStore';
 import {
   hasBrowserActivations,
   retranscribeBrowserProject,
@@ -52,8 +55,9 @@ import {
 } from './firebase/communityService';
 import { DrumStage3D, DrumStage3DHandle } from './components/DrumStage3D';
 import { TimelineEditor } from './components/TimelineEditor';
+import { DrumSheetMusic } from './components/DrumSheetMusic';
 import { StudioSidebar } from './components/StudioSidebar';
-import { ImportModal } from './components/ImportModal';
+import { ImportModal, ImportTab } from './components/ImportModal';
 import { ExportModal } from './components/ExportModal';
 import { YouTubeSyncPanel } from './components/YouTubeSyncPanel';
 import { AuthModal } from './components/AuthModal';
@@ -141,10 +145,17 @@ export default function App() {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
   const [mutedLanes, setMutedLanes] = useState<Set<CanonicalDrumId>>(() => new Set());
   const [loopRange, setLoopRange] = useState<[number, number] | null>(null);
+  const [editorDockMode, setEditorDockMode] = useState<'sequencer' | 'sheet'>('sequencer');
 
   const [playMode, setPlayMode] = useState(false);
   const [playScore, setPlayScore] = useState<PlayScoreState>(INITIAL_SCORE);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordCountIn, setRecordCountIn] = useState<number | null>(null);
+  const [recordQuantize, setRecordQuantize] = useState<0 | 8 | 16>(16);
+  const [recordOverdub, setRecordOverdub] = useState(true);
+  const [recordedHitsCount, setRecordedHitsCount] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
+  const [importInitialTab, setImportInitialTab] = useState<ImportTab>('audio');
   const [exportOpen, setExportOpen] = useState(false);
   const [youtubeOpen, setYoutubeOpen] = useState(false);
   const [backendDevice, setBackendDevice] = useState('cpu');
@@ -185,6 +196,11 @@ export default function App() {
   mixerRef.current = mixer;
   const playModeRef = useRef(playMode);
   playModeRef.current = playMode;
+  const isRecordingRef = useRef(isRecording);
+  isRecordingRef.current = isRecording;
+  const recordQuantizeRef = useRef(recordQuantize);
+  recordQuantizeRef.current = recordQuantize;
+  const countInTimerRef = useRef<number | null>(null);
   const mutedLanesRef = useRef(mutedLanes);
   mutedLanesRef.current = mutedLanes;
   const playbackRateRef = useRef(playbackRate);
@@ -345,6 +361,46 @@ export default function App() {
     drumSynth.trigger(instrument, velocity);
     stageRef.current?.triggerHitVisual(instrument, velocity, true);
 
+    // Live Self-Recording Mode (Keyboard, Touch/Mouse Pads, or Web MIDI Electronic Drum Kit)
+    if (isRecordingRef.current && isPlayingRef.current) {
+      const proj = projectRef.current;
+      const rawT = Math.max(0, visualTimeRef.current);
+      const qDiv = recordQuantizeRef.current;
+      let hitTime = rawT;
+      if (qDiv > 0) {
+        const safeBpm = Math.max(40, Math.min(260, proj.metadata.bpm || 120));
+        const step = 60 / safeBpm / (qDiv / 4);
+        hitTime = Math.max(0, Math.round(rawT / step) * step);
+      }
+      hitTime = Number(Math.min(MAX_SONG_DURATION_SEC, hitTime).toFixed(4));
+      const hitId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const newHit: DrumHit = {
+        id: hitId,
+        time: hitTime,
+        instrument,
+        velocity: Math.max(1, Math.min(127, Math.round(velocity))),
+        loc: instrument === 'hihat_open' ? 1 : 0,
+        confidence: 1.0,
+      };
+      hitNoteIdsRef.current.add(hitId);
+      setRecordedHitsCount((c) => c + 1);
+      setProject((prev) => {
+        if (prev.events.length >= 12_000) return prev;
+        const events = [...prev.events, newHit].sort((a, b) => a.time - b.time);
+        const nextLen =
+          hitTime + 2 > prev.metadata.length
+            ? Math.min(MAX_SONG_DURATION_SEC, Math.ceil(hitTime + 4))
+            : prev.metadata.length;
+        return {
+          ...prev,
+          metadata: { ...prev.metadata, length: nextLen },
+          events,
+          stats: { ...prev.stats, total: events.length },
+        };
+      });
+      return;
+    }
+
     if (!playModeRef.current || !isPlayingRef.current) return;
 
     const curT = visualTimeRef.current;
@@ -488,13 +544,77 @@ export default function App() {
     }
   }, [resetCursorsForTime]);
 
+  const cancelCountIn = useCallback(() => {
+    if (countInTimerRef.current !== null) {
+      window.clearInterval(countInTimerRef.current);
+      countInTimerRef.current = null;
+    }
+    setRecordCountIn(null);
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    cancelCountIn();
+    isRecordingRef.current = false;
+    setIsRecording(false);
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    stemPlayer.pause();
+  }, [cancelCountIn]);
+
+  const startLiveRecording = useCallback(() => {
+    drumSynth.ensureContext();
+    if (isRecordingRef.current || recordCountIn !== null) {
+      stopRecording();
+      return;
+    }
+    setPlayMode(false);
+    setRecordedHitsCount(0);
+
+    // If Replace mode, clear existing notes from current playhead forward
+    const startSec = Math.max(0, audioTimeRef.current);
+    if (!recordOverdub) {
+      setProject((prev) => ({
+        ...prev,
+        events: prev.events.filter((e) => e.time < startSec - 0.02),
+      }));
+    }
+
+    // 4-beat audible & visual count-in before recording begins
+    const safeBpm = Math.max(40, Math.min(260, projectRef.current.metadata.bpm || 120));
+    const beatMs = Math.round((60 / safeBpm) * 1000);
+    let beatsLeft = 4;
+    setRecordCountIn(4);
+    drumSynth.triggerMetronome(true, Math.max(0.55, mixerRef.current.metronomeVolume));
+
+    if (countInTimerRef.current !== null) window.clearInterval(countInTimerRef.current);
+    countInTimerRef.current = window.setInterval(() => {
+      beatsLeft -= 1;
+      if (beatsLeft > 0) {
+        setRecordCountIn(beatsLeft);
+        drumSynth.triggerMetronome(false, Math.max(0.55, mixerRef.current.metronomeVolume));
+      } else {
+        cancelCountIn();
+        isRecordingRef.current = true;
+        setIsRecording(true);
+        resetCursorsForTime(startSec);
+        const offsetSec = (projectRef.current.metadata.calibration_offset_ms || 0) / 1000;
+        stemPlayer.playAt(Math.max(0, startSec + offsetSec));
+        isPlayingRef.current = true;
+        setIsPlaying(true);
+      }
+    }, beatMs);
+  }, [recordCountIn, recordOverdub, stopRecording, cancelCountIn, resetCursorsForTime]);
+
   const stopPlayback = useCallback(() => {
+    cancelCountIn();
+    isRecordingRef.current = false;
+    setIsRecording(false);
     isPlayingRef.current = false;
     setIsPlaying(false);
     stemPlayer.pause();
     seekTo(loopRangeRef.current ? loopRangeRef.current[0] : 0);
     if (playModeRef.current) setPlayScore(INITIAL_SCORE);
-  }, [seekTo]);
+  }, [seekTo, cancelCountIn]);
 
   // Global keyboard handler (only active in Studio view!)
   useEffect(() => {
@@ -504,10 +624,16 @@ export default function App() {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
+      if (e.key === 'Escape' && isRecordingRef.current) {
+        e.preventDefault();
+        stopRecording();
+        return;
+      }
+
       const key = e.key.toLowerCase();
       if (e.code === 'Space') {
         e.preventDefault();
-        if (playModeRef.current) handleUserPadHit('kick', 118);
+        if (playModeRef.current || isRecordingRef.current) handleUserPadHit('kick', 118);
         else togglePlay();
         return;
       }
@@ -524,7 +650,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUserPadHit, togglePlay]);
+  }, [handleUserPadHit, togglePlay, stopRecording]);
 
   // Sample-accurate unified WebAudio + visual scheduler loop
   useEffect(() => {
@@ -678,6 +804,7 @@ export default function App() {
     tracks?: MidiTrackInfo[],
     communityId?: string,
     ownerMeta?: CommunitySongMeta | null,
+    loadOpts?: { armRecord?: boolean; enableMetronome?: boolean },
   ) => {
     stopPlayback();
     setProject(loaded);
@@ -701,7 +828,10 @@ export default function App() {
         drumsMuted: false,
         synthVolume: 0.88,
         synthMuted: false,
+        metronomeEnabled: loadOpts?.enableMetronome ?? m.metronomeEnabled,
       }));
+    } else if (loadOpts?.enableMetronome !== undefined) {
+      setMixer((m) => ({ ...m, metronomeEnabled: Boolean(loadOpts.enableMetronome) }));
     }
     if (loaded.metadata.youtube_url) {
       setYoutubeOpen(true);
@@ -911,6 +1041,32 @@ export default function App() {
   };
 
   const handleSwitchMidiTrack = async (trackIndex: number) => {
+    const localMidi = getProjectMedia(project.project_id)?.midiBlob;
+    if (localMidi || !backendOnline) {
+      if (!localMidi) return;
+      try {
+        const parsed = parseMidiClient(
+          await localMidi.arrayBuffer(),
+          project.metadata.title,
+          trackIndex,
+          project.metadata.artist,
+        );
+        setProject((prev) => ({
+          ...prev,
+          events: parsed.events,
+          bpm_events: parsed.bpm_events,
+          stats: parsed.stats,
+          metadata: {
+            ...prev.metadata,
+            bpm: parsed.metadata.bpm,
+            length: Math.max(prev.metadata.length, parsed.metadata.length),
+          },
+        }));
+      } catch {
+        // ignore invalid track
+      }
+      return;
+    }
     const res = await fetch(apiUrl(`/api/projects/${project.project_id}/midi-track?track_index=${trackIndex}`), {
       method: 'POST',
     });
@@ -1026,7 +1182,7 @@ export default function App() {
               [
                 ['community', 'Comunidade', Compass],
                 ['studio', 'Studio 3D', Drum],
-                ['desktop', 'Instalar Quest 3', HardDriveDownload],
+                ['desktop', 'Instalar no Quest', HardDriveDownload],
                 ['mcp', 'MCP / API', Cpu],
                 ['profile', 'Meu Perfil', UserCircle2],
               ] as const
@@ -1236,14 +1392,70 @@ export default function App() {
               )}
             </div>
 
-            {/* Studio File Actions */}
+            {/* Studio File & Live Recording Actions */}
             <div className="flex items-center gap-1.5 shrink-0">
+              {/* Live Self-Recording Controls (Keyboard / Pads / Web MIDI e-drums) */}
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={startLiveRecording}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border transition ${
+                    isRecording || recordCountIn !== null
+                      ? 'bg-rose-600 hover:bg-rose-500 border-rose-400/50 text-white animate-pulse'
+                      : 'bg-[#18181c] hover:bg-[#222228] border-white/[0.12] text-zinc-100'
+                  }`}
+                  title="Gravar bateria ao vivo com teclado, pads ou bateria eletrônica MIDI (Esc para parar)"
+                >
+                  {isRecording ? (
+                    <>
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Parar REC ({recordedHitsCount})</span>
+                    </>
+                  ) : recordCountIn !== null ? (
+                    <>
+                      <Mic className="w-3.5 h-3.5" />
+                      <span>Contagem {recordCountIn}...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="w-2 h-2 rounded-full bg-rose-500" />
+                      <span>Gravar</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  onClick={() => setRecordOverdub((v) => !v)}
+                  className="hidden lg:inline-flex px-2 py-1 rounded-md bg-[#111114] hover:bg-[#18181c] border border-white/[0.08] text-[10px] font-mono text-zinc-400 hover:text-zinc-200 transition"
+                  title={
+                    recordOverdub
+                      ? 'Modo Overdub: adiciona novas batidas sem apagar as existentes'
+                      : 'Modo Substituir: apaga batidas à frente da agulha ao gravar'
+                  }
+                >
+                  {recordOverdub ? 'Overdub' : 'Substituir'}
+                </button>
+
+                <select
+                  value={recordQuantize}
+                  onChange={(e) => setRecordQuantize(Number(e.target.value) as 0 | 8 | 16)}
+                  className="hidden xl:block px-2 py-1 rounded-md bg-[#111114] border border-white/[0.08] text-[10px] font-mono text-zinc-400 focus:outline-none whitespace-nowrap shrink-0"
+                  title="Quantização automática ao gravar ao vivo"
+                >
+                  <option value={0}>REC Livre</option>
+                  <option value={8}>REC 1/8</option>
+                  <option value={16}>REC 1/16</option>
+                </select>
+              </div>
+
               <button
-                onClick={() => setImportOpen(true)}
+                onClick={() => {
+                  setImportInitialTab('audio');
+                  setImportOpen(true);
+                }}
                 className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Importar MP3 / MIDI</span>
+                <span>Criar / Importar</span>
               </button>
 
               <button
@@ -1258,13 +1470,17 @@ export default function App() {
                 <Youtube className="w-3.5 h-3.5" />
               </button>
 
-              <button
-                onClick={() => setExportOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.12] text-zinc-100 text-[11px] font-medium transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Exportar</span>
-              </button>
+              {/* Hide Export button for built-in "Studio Rock Showcase" demo */}
+              {project.project_id !== 'demo_rock_groove' &&
+                project.metadata.title.trim().toLowerCase() !== 'studio rock showcase' && (
+                  <button
+                    onClick={() => setExportOpen(true)}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.12] text-zinc-100 text-[11px] font-medium transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Exportar</span>
+                  </button>
+                )}
             </div>
           </div>
 
@@ -1272,6 +1488,27 @@ export default function App() {
           <div className="flex flex-1 min-h-0 overflow-hidden">
             <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
               <div className="flex-[60] min-h-[260px] relative">
+                {/* Live Recording Count-In & Active REC HUD Overlay */}
+                {recordCountIn !== null && (
+                  <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/35">
+                    <div className="w-24 h-24 rounded-2xl bg-[#111114]/95 border border-rose-500/50 flex flex-col items-center justify-center shadow-2xl">
+                      <span className="text-[10px] font-mono uppercase tracking-wider text-rose-400">
+                        Prepare-se
+                      </span>
+                      <span className="text-4xl font-bold font-mono text-white leading-none mt-1">
+                        {recordCountIn}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {isRecording && (
+                  <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1 rounded-full bg-rose-600/90 border border-rose-300/40 text-[11px] font-mono text-white shadow-lg">
+                    <span className="w-2 h-2 rounded-full bg-white animate-ping" />
+                    <span>
+                      GRAVANDO · {recordedHitsCount} notas · Espaço = Bumbo · Esc = Parar
+                    </span>
+                  </div>
+                )}
                 <DrumStage3D
                   ref={stageRef}
                   events={activeEvents}
@@ -1297,25 +1534,79 @@ export default function App() {
                 />
               </div>
               <div className="flex-[40] min-h-[200px]">
-                <TimelineEditor
-                  events={activeEvents}
-                  duration={project.metadata.length}
-                  bpm={project.metadata.bpm}
-                  currentTimeRef={visualTimeRef}
-                  isPlaying={isPlaying}
-                  waveform={project.waveform}
-                  selectedNoteId={selectedNoteId}
-                  onSelectNote={setSelectedNoteId}
-                  onSeek={seekTo}
-                  onAddNote={handleAddNote}
-                  onDeleteNote={handleDeleteNote}
-                  onUpdateNote={handleUpdateNote}
-                  onPreviewHit={handleUserPadHit}
-                  mutedLanes={mutedLanes}
-                  onToggleMuteLane={toggleMuteLane}
-                  loopRange={loopRange}
-                  onSetLoopRange={setLoopRange}
-                />
+                {editorDockMode === 'sequencer' ? (
+                  <TimelineEditor
+                    events={activeEvents}
+                    duration={project.metadata.length}
+                    bpm={project.metadata.bpm}
+                    currentTimeRef={visualTimeRef}
+                    isPlaying={isPlaying}
+                    waveform={project.waveform}
+                    selectedNoteId={selectedNoteId}
+                    onSelectNote={setSelectedNoteId}
+                    onSeek={seekTo}
+                    onAddNote={handleAddNote}
+                    onDeleteNote={handleDeleteNote}
+                    onUpdateNote={handleUpdateNote}
+                    onPreviewHit={handleUserPadHit}
+                    mutedLanes={mutedLanes}
+                    onToggleMuteLane={toggleMuteLane}
+                    loopRange={loopRange}
+                    onSetLoopRange={setLoopRange}
+                    toolbarPrefix={
+                      <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setEditorDockMode('sequencer')}
+                          className="px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-100"
+                        >
+                          Sequenciador
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditorDockMode('sheet')}
+                          className="px-2 py-0.5 rounded text-[10px] font-medium text-zinc-400 hover:text-zinc-200 transition"
+                        >
+                          Partitura
+                        </button>
+                      </div>
+                    }
+                  />
+                ) : (
+                  <DrumSheetMusic
+                    events={activeEvents}
+                    metadata={project.metadata}
+                    difficulty={difficulty}
+                    currentTimeRef={visualTimeRef}
+                    isPlaying={isPlaying}
+                    variant="editor"
+                    onSeek={seekTo}
+                    selectedNoteId={selectedNoteId}
+                    onSelectNote={setSelectedNoteId}
+                    onAddNote={handleAddNote}
+                    onDeleteNote={handleDeleteNote}
+                    onUpdateNote={handleUpdateNote}
+                    onPreviewHit={handleUserPadHit}
+                    toolbarPrefix={
+                      <div className="inline-flex items-center bg-[#09090b] border border-white/[0.08] rounded p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setEditorDockMode('sequencer')}
+                          className="px-2 py-0.5 rounded text-[10px] font-medium text-zinc-400 hover:text-zinc-200 transition"
+                        >
+                          Sequenciador
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditorDockMode('sheet')}
+                          className="px-2 py-0.5 rounded text-[10px] font-semibold bg-zinc-800 text-zinc-100"
+                        >
+                          Partitura
+                        </button>
+                      </div>
+                    }
+                  />
+                )}
               </div>
             </div>
 
@@ -1403,9 +1694,11 @@ export default function App() {
       <ImportModal
         isOpen={importOpen}
         onClose={() => setImportOpen(false)}
-        onProjectLoaded={(p, tr) => handleProjectLoaded(p, tr, undefined, null)}
+        onProjectLoaded={(p, tr, opts) => handleProjectLoaded(p, tr, undefined, null, opts)}
         backendOnline={backendOnline}
         backendDevice={backendDevice}
+        midiDevices={midiDevices}
+        initialTab={importInitialTab}
       />
 
       <ExportModal

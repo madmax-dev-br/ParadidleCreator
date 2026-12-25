@@ -5,6 +5,7 @@ import {
   FileArchive,
   FileJson,
   FileMusic,
+  FileText,
   Loader2,
   X,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   buildRlrrJsonClient,
   buildZipBytesClient,
 } from '../utils/browserEngine';
+import { buildDrumMusicXml } from '../utils/drumNotation';
 import { getProjectMedia } from '../utils/localMediaStore';
 import { apiUrl } from '../utils/apiBase';
 import {
@@ -43,6 +45,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   const [includeAllDiffs, setIncludeAllDiffs] = useState(true);
   const [includeAudio, setIncludeAudio] = useState(Boolean(project.stems?.song || project.stems?.drums));
   const [includeMidi, setIncludeMidi] = useState(true);
+  const [includeSheetMusic, setIncludeSheetMusic] = useState(true);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [doneMsg, setDoneMsg] = useState<string | null>(null);
@@ -54,6 +57,11 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   }, [project.project_id, hasStems]);
 
   if (!isOpen) return null;
+
+  const isBlockedShowcaseDemo =
+    project.project_id === 'demo_rock_groove' ||
+    project.metadata.title.trim().toLowerCase() === 'studio rock showcase';
+  if (isBlockedShowcaseDemo) return null;
 
   const saveBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -76,7 +84,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       project.project_id.startsWith('community_') ||
       project.project_id.startsWith('local_') ||
       project.project_id.startsWith('browser_') ||
-      project.project_id.startsWith('neural_web_');
+      project.project_id.startsWith('neural_web_') ||
+      project.project_id.startsWith('demucs_web_') ||
+      project.project_id.startsWith('recorded_') ||
+      project.project_id.startsWith('zip_');
     try {
       // Static GitHub Pages / browser-transcribed / community export (bundles stored MP3/OGG/MIDI cleanly!)
       if (isClientOnlyProject) {
@@ -103,8 +114,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               if (r.ok) rawSongBlob = await r.blob();
             }
 
-            let existingPreview: Blob | null = null;
-            if (project.stems?.preview) {
+            let existingPreview: Blob | null = localM?.previewBlob ?? null;
+            if (!existingPreview && project.stems?.preview) {
               const pr = await fetch(apiUrl(project.stems.preview));
               if (pr.ok) existingPreview = await pr.blob();
             }
@@ -144,11 +155,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           }
 
           setStatusNote('Gerando capa e partituras .rlrr v0.7...');
-          const autoCover = generateCoverDataUrl(
-            project.metadata.title,
-            project.metadata.artist,
-            project.metadata.bpm,
-          );
+          const localMediaRef = getProjectMedia(project.project_id);
+          const autoCover =
+            localMediaRef?.coverDataUrl ||
+            generateCoverDataUrl(
+              project.metadata.title,
+              project.metadata.artist,
+              project.metadata.bpm,
+            );
           const coverEntry = await extractParadiddleCover(autoCover);
           if (coverEntry) {
             extraFiles.push({ name: `${folder}/${coverEntry.fileName}`, data: coverEntry.data });
@@ -172,6 +186,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             entries.push({
               name: `${folder}/${folder}_drums.mid`,
               data: buildMidiBytesClient(project.metadata, project.events, project.bpm_events, activeDifficulty),
+            });
+          }
+          if (includeSheetMusic) {
+            entries.push({
+              name: `${folder}/${folder}_${activeDifficulty}.musicxml`,
+              data: enc.encode(buildDrumMusicXml(project.metadata, project.events, activeDifficulty)),
             });
           }
           entries.push(...extraFiles);
@@ -215,7 +235,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/[0.07]">
           <div>
             <h2 className="text-sm font-semibold text-zinc-100">Exportar para Paradiddle VR</h2>
-            <p className="text-[11px] text-zinc-500 mt-0.5">Schema oficial v0.7 · PCVR & Meta Quest</p>
+            <p className="text-[11px] text-zinc-500 mt-0.5">Schema oficial v0.7 · Meta Quest 2 / 3 / 3S &amp; PCVR</p>
           </div>
           <button onClick={onClose} className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06]">
             <X className="w-4 h-4" />
@@ -249,6 +269,14 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               />
               Incluir arquivo MIDI da bateria (.mid)
             </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSheetMusic}
+                onChange={(e) => setIncludeSheetMusic(e.target.checked)}
+              />
+              Incluir partitura de bateria (.musicxml — MuseScore / Guitar Pro)
+            </label>
           </div>
 
           <button
@@ -278,7 +306,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
             <Download className="w-4 h-4" />
           </button>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <button
               onClick={() =>
                 triggerDownload('/api/export/rlrr', `${safeTitle}_${activeDifficulty}.rlrr`, 'rlrr')
@@ -287,7 +315,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-xs font-medium text-zinc-200 transition"
             >
               {downloading === 'rlrr' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileJson className="w-3.5 h-3.5" />}
-              Apenas .rlrr ({activeDifficulty})
+              .rlrr ({activeDifficulty})
             </button>
             <button
               onClick={() =>
@@ -297,7 +325,21 @@ export const ExportModal: React.FC<ExportModalProps> = ({
               className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-xs font-medium text-zinc-200 transition"
             >
               {downloading === 'midi' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileMusic className="w-3.5 h-3.5" />}
-              Apenas MIDI (.mid)
+              MIDI (.mid)
+            </button>
+            <button
+              onClick={() => {
+                const xml = buildDrumMusicXml(project.metadata, project.events, activeDifficulty);
+                saveBlob(
+                  new Blob([xml], { type: 'application/vnd.recordare.musicxml+xml;charset=utf-8' }),
+                  `${safeTitle}_${activeDifficulty}.musicxml`,
+                );
+              }}
+              disabled={downloading !== null}
+              className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#18181c] hover:bg-[#222228] border border-white/[0.08] text-xs font-medium text-zinc-200 transition"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Partitura (.musicxml)
             </button>
           </div>
 

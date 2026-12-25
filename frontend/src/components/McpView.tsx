@@ -42,7 +42,7 @@ const MCP_TOOLS_CATALOG = [
   {
     name: 'upload_song_media',
     badge: 'MP3 / Foto / MIDI',
-    desc: 'Anexa áudio (`song` / `drums`), MIDI ou capa (`cover`) via base64 ou retorna URL + comando `curl` para arquivos locais até 25 MB.',
+    desc: 'Anexa áudio (`song` / `drums`), MIDI ou capa (`cover`) via base64 ou retorna URL + comando `curl` para arquivos locais até 20 MB.',
   },
   {
     name: 'update_song',
@@ -314,7 +314,7 @@ export const McpView: React.FC<McpViewProps> = ({ user, onRequireAuth }) => {
             <input
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
-              maxLength={60}
+              maxLength={48}
               placeholder="Nome da chave (ex: Antigravity Mac, Claude Desktop, Cursor...)"
               className="flex-1 px-3 py-2 rounded-md bg-[#09090b] border border-white/[0.09] text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 focus:outline-none"
             />

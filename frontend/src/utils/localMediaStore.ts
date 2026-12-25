@@ -8,14 +8,28 @@ export interface LocalProjectMedia {
   songFileName?: string;
   drumsBlob?: Blob;
   drumsFileName?: string;
+  previewBlob?: Blob;
   midiBlob?: Blob;
   midiFileName?: string;
+  coverDataUrl?: string;
 }
 
 const mediaMap = new Map<string, LocalProjectMedia>();
 
-export const MAX_STORAGE_AUDIO_BYTES = 25 * 1024 * 1024; // 25 MB
-export const MAX_STORAGE_MIDI_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_STORAGE_AUDIO_BYTES = 20 * 1024 * 1024; // 20 MB
+export const MAX_STORAGE_MIDI_BYTES = 1 * 1024 * 1024; // 1 MB
+export const MAX_SONG_DURATION_SEC = 720; // 12 minutes
+export const MAX_ZIP_IMPORT_BYTES = 50 * 1024 * 1024; // 50 MB zip package
+export const MAX_TEXT_LIMITS = {
+  title: 80,
+  artist: 80,
+  album: 80,
+  description: 500,
+  changelog: 200,
+  comment: 400,
+  displayName: 40,
+  apiKeyLabel: 48,
+} as const;
 
 export function setProjectMedia(projectId: string, patch: Partial<LocalProjectMedia>): void {
   const prev = mediaMap.get(projectId) || {};

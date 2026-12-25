@@ -29,10 +29,13 @@ export const CANONICAL_DRUM_IDS = new Set([
   'ride20',
 ]);
 
-export const MAX_EVENTS = 18_000;
-export const MAX_BPM_EVENTS = 400;
-export const MAX_COVER_DATA_URL_LEN = 350_000;
-export const MAX_CHART_DOC_BYTES = 900_000; // safely below Firestore 1 MiB limit
+export const MAX_EVENTS = 12_000;
+export const MAX_BPM_EVENTS = 300;
+export const MAX_SONG_DURATION_SEC = 720; // 12 minutes max
+export const MAX_COVER_DATA_URL_LEN = 260_000;
+export const MAX_CHART_DOC_BYTES = 850_000; // safely below Firestore 1 MiB limit
+const OWN_STORAGE_PREFIX =
+  'https://firebasestorage.googleapis.com/v0/b/paradiddle-studio.firebasestorage.app/o/';
 
 export interface CompactEvent {
   t: number;
@@ -110,18 +113,21 @@ export function validateCoverDataUrl(raw: unknown): string {
   const trimmed = raw.trim();
   if (trimmed === '') return '';
   if (trimmed.length > MAX_COVER_DATA_URL_LEN) {
-    throw new HttpsError('invalid-argument', 'Imagem de capa excede o limite permitido (350 KB).');
+    throw new HttpsError('invalid-argument', 'Imagem de capa excede o limite permitido (250 KB).');
   }
 
-  // Allow safe HTTPS image URLs
+  // Only allow URLs strictly hosted on our own Firebase Storage bucket (blocks SSRF, tracking pixels & post-moderation swaps)
   if (trimmed.startsWith('https://')) {
-    if (trimmed.length > 500) {
-      throw new HttpsError('invalid-argument', 'URL da capa muito longa.');
+    if (trimmed.length > 500 || !trimmed.startsWith(OWN_STORAGE_PREFIX)) {
+      throw new HttpsError(
+        'invalid-argument',
+        'URLs externas de capa não são permitidas por segurança. Envie a imagem diretamente.',
+      );
     }
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol !== 'https:') {
-        throw new Error('non-https');
+      if (parsed.protocol !== 'https:' || parsed.hostname !== 'firebasestorage.googleapis.com') {
+        throw new Error('invalid host');
       }
       return parsed.toString();
     } catch {
@@ -199,15 +205,17 @@ export function validateYoutubeUrl(raw: unknown): string {
 }
 
 export function validateSongMetadata(raw: Record<string, unknown>): ValidatedSongMetadata {
-  const title = asTrimmedString(raw.title, 'título', 1, 120);
-  const artist = asTrimmedString(raw.artist, 'artista', 1, 120);
-  const album = asTrimmedString(raw.album ?? '', 'álbum', 0, 120);
+  const title = asTrimmedString(raw.title, 'título', 1, 80);
+  const artist = asTrimmedString(raw.artist, 'artista', 1, 80);
+  const album = asTrimmedString(raw.album ?? '', 'álbum', 0, 80);
   const rawGenre = asTrimmedString(raw.genre ?? 'Rock', 'gênero', 1, 40);
   const genre = ALLOWED_GENRES.has(rawGenre) ? rawGenre : 'Outros';
-  const description = asTrimmedString(raw.description ?? '', 'descrição', 0, 1000);
+  const description = asTrimmedString(raw.description ?? '', 'descrição', 0, 500);
   const coverDataUrl = validateCoverDataUrl(raw.coverDataUrl);
   const bpm = Number(asBoundedNumber(raw.bpm, 'BPM', 30, 320, 120).toFixed(2));
-  const duration = Number(asBoundedNumber(raw.duration, 'duração', 1, 3600, 10).toFixed(2));
+  const duration = Number(
+    asBoundedNumber(raw.duration, 'duração', 1, MAX_SONG_DURATION_SEC, 10).toFixed(2),
+  );
   let difficulties: string[] = [...DIFFICULTY_ORDER];
   if (raw.difficulties !== undefined) {
     if (!Array.isArray(raw.difficulties) || raw.difficulties.length === 0) {
@@ -289,8 +297,11 @@ export function validateChartPayload(
     const rawVel = Number(obj.v ?? obj.velocity ?? 100);
     const rawLoc = Number(obj.l ?? obj.loc ?? 0);
 
-    if (!Number.isFinite(rawTime) || rawTime < 0 || rawTime > 3600) {
-      throw new HttpsError('invalid-argument', `Tempo inválido na nota #${idx + 1}.`);
+    if (!Number.isFinite(rawTime) || rawTime < 0 || rawTime > MAX_SONG_DURATION_SEC) {
+      throw new HttpsError(
+        'invalid-argument',
+        `Tempo inválido na nota #${idx + 1} (máximo ${Math.round(MAX_SONG_DURATION_SEC / 60)} min).`,
+      );
     }
     if (!CANONICAL_DRUM_IDS.has(rawInst)) {
       throw new HttpsError('invalid-argument', `Peça de bateria inválida ("${rawInst}") na nota #${idx + 1}.`);
@@ -315,7 +326,7 @@ export function validateChartPayload(
       const obj = rawBpm as Record<string, unknown>;
       const t = Number(obj.time ?? 0);
       const b = Number(obj.bpm ?? fallbackBpm);
-      if (Number.isFinite(t) && t >= 0 && t <= 3600 && Number.isFinite(b) && b >= 30 && b <= 320) {
+      if (Number.isFinite(t) && t >= 0 && t <= MAX_SONG_DURATION_SEC && Number.isFinite(b) && b >= 30 && b <= 320) {
         bpmEvents.push({
           time: Number(t.toFixed(4)),
           bpm: Number(b.toFixed(2)),

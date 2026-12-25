@@ -166,8 +166,8 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
     e.preventDefault();
     if (!user) return;
     const cleanNick = nickDraft.trim();
-    if (cleanNick.length < 2 || cleanNick.length > 50) {
-      setProfileErr('O nick deve ter entre 2 e 50 caracteres.');
+    if (cleanNick.length < 2 || cleanNick.length > 40) {
+      setProfileErr('O nick deve ter entre 2 e 40 caracteres.');
       return;
     }
 
@@ -377,13 +377,14 @@ export const MySongsView: React.FC<MySongsViewProps> = ({
             >
               <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
                 <div>
-                  <label className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
-                    Nick público (aparece nas suas músicas e comentários)
+                  <label className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                    <span>Nick público (aparece nas suas músicas e comentários)</span>
+                    <span className="font-mono">{nickDraft.length}/40</span>
                   </label>
                   <input
                     required
                     minLength={2}
-                    maxLength={50}
+                    maxLength={40}
                     value={nickDraft}
                     onChange={(e) => setNickDraft(e.target.value)}
                     placeholder="Seu nome ou apelido de baterista"

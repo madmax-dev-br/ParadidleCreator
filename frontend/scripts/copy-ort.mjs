@@ -8,10 +8,12 @@ const dstDir = path.join(root, 'public', 'ort');
 
 fs.mkdirSync(dstDir, { recursive: true });
 
-// Keep only the single self-hosted WASM runtime needed for `onnxruntime-web/wasm`
+// Stage both pure-WASM (for lightweight ADTOF) and WebGPU asyncify runtimes (for Demucs FT)
 const files = [
   'ort-wasm-simd-threaded.wasm',
   'ort-wasm-simd-threaded.mjs',
+  'ort-wasm-simd-threaded.asyncify.wasm',
+  'ort-wasm-simd-threaded.asyncify.mjs',
 ];
 
 for (const name of files) {

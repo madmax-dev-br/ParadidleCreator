@@ -41,7 +41,7 @@ const MAX_SONGS_PER_USER = 50;
 const MAX_VERSIONS_PER_SONG = 50;
 const PUBLISH_COOLDOWN_MS = 30 * 1000;
 const PUBLISH_HOURLY_LIMIT = 5;
-const PUBLISH_DAILY_LIMIT = 15;
+const PUBLISH_DAILY_LIMIT = 10; // Hard cap: 10 uploads/day per account (Web + MCP combined)
 const PUBLISH_IP_HOURLY_LIMIT = 10;
 const UPDATE_COOLDOWN_MS = 10 * 1000;
 const UPDATE_HOURLY_LIMIT = 30;
@@ -177,11 +177,11 @@ const MCP_TOOLS = [
         },
         audioBase64: {
           type: 'string',
-          description: 'Áudio MP3/WAV/OGG em base64 (até 25 MB; convertido automaticamente para song.ogg + preview.ogg 44.1 kHz estéreo do Paradiddle VR).',
+          description: 'Áudio MP3/WAV/OGG em base64 (até 20 MB e 12 min; convertido automaticamente para song.ogg + preview.ogg 44.1 kHz estéreo do Paradiddle VR).',
         },
         audioFileName: { type: 'string', description: 'Nome do arquivo de áudio (ex: "minha_musica.mp3").' },
         drumsBase64: { type: 'string', description: 'Stem opcional de bateria isolada em base64 (convertido para drums.ogg).' },
-        midiBase64: { type: 'string', description: 'Arquivo MIDI (.mid) original opcional em base64 (até 2 MB).' },
+        midiBase64: { type: 'string', description: 'Arquivo MIDI (.mid) original opcional em base64 (até 1 MB).' },
         expectMediaUpload: {
           type: 'boolean',
           description: 'Se true, abre janela de 10 minutos para subir MP3/OGG/capa/MIDI grandes via `upload_song_media` ou POST /mcp/upload.',
@@ -1583,6 +1583,14 @@ export async function handleMcpHttpRequest(
   const ipHash = getHashedClientIp(req);
 
   if (Array.isArray(body)) {
+    if (body.length > 20) {
+      res.status(400).json({
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Lote JSON-RPC excede o máximo de 20 chamadas.' },
+      });
+      return;
+    }
     const responses: Array<Record<string, unknown>> = [];
     for (const item of body) {
       const resp = await handleSingleJsonRpc(

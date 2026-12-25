@@ -17,6 +17,7 @@ import {
   Star,
   Trash2,
   Usb,
+  X,
 } from 'lucide-react';
 import { User } from '../firebase/config';
 import {
@@ -99,6 +100,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
 
   const [commentText, setCommentText] = useState('');
   const [commentBusy, setCommentBusy] = useState(false);
+  const [restoreConfirmTarget, setRestoreConfirmTarget] = useState<SongVersionSnapshot | null>(null);
   const [restoringVersion, setRestoringVersion] = useState<number | null>(null);
   const [feedbackErr, setFeedbackErr] = useState<string | null>(null);
   const [feedbackOk, setFeedbackOk] = useState<string | null>(null);
@@ -226,11 +228,9 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
     }
   };
 
-  const handleRestoreVersion = async (targetVersion: number) => {
-    if (!meta) return;
-    if (!window.confirm(`Restaurar a partitura e detalhes da v${targetVersion} como uma nova versão? O áudio original (.ogg) não muda.`)) {
-      return;
-    }
+  const handleConfirmRestoreVersion = async () => {
+    if (!meta || !restoreConfirmTarget) return;
+    const targetVersion = restoreConfirmTarget.version;
     setRestoringVersion(targetVersion);
     setFeedbackErr(null);
     setFeedbackOk(null);
@@ -244,6 +244,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
       setMeta(freshMeta);
       setVersions(updatedVersions);
       setPreviewingVersion(null);
+      setRestoreConfirmTarget(null);
       onSongMutated({
         id: meta.id,
         version: res.version,
@@ -251,7 +252,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
         artist: freshMeta.artist,
         noteCount: freshMeta.noteCount,
       });
-      setFeedbackOk(`Versão v${targetVersion} restaurada como v${res.version}.`);
+      setFeedbackOk(`Versão v${targetVersion} restaurada com sucesso como v${res.version}.`);
     } catch (err) {
       setFeedbackErr(extractFunctionError(err, 'Erro ao restaurar versão.').message);
     } finally {
@@ -321,9 +322,10 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
             <button
               onClick={() => onSendToQuestApp(meta)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 text-xs font-medium transition"
+              title="Enviar direto por USB para Meta Quest 2 / Quest 3"
             >
               <Usb className="w-3.5 h-3.5" />
-              Quest 3
+              Quest 2 / 3
             </button>
 
             {isOwner && onEditDetails && (
@@ -444,7 +446,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
             <div className="flex items-center gap-2 text-xs text-zinc-400">
               <span className="w-1.5 h-1.5 rounded-full bg-[#ff4d2e]" />
               <span>
-                Prévia interativa 3D — aperte <b className="text-zinc-200">Tocar</b> para ver a bateria e as notas aqui mesmo
+                Prévia 3D + Partitura — aperte <b className="text-zinc-200">Tocar</b> para acompanhar a bateria 3D e a partitura sincronizada em tempo real
               </span>
             </div>
             {previewingVersion !== null && (
@@ -586,7 +588,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
                 <form onSubmit={handleSubmitComment} className="space-y-2">
                   <textarea
                     rows={2}
-                    maxLength={500}
+                    maxLength={400}
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     placeholder="Escreva um comentário sobre a partitura, sincronia ou viradas (sem links ou palavrões)..."
@@ -595,7 +597,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 text-[10px] text-zinc-500">
                       <ShieldCheck className="w-3 h-3 text-emerald-500/80" />
-                      Moderação automática ativa · {commentText.length}/500
+                      Moderação automática ativa · {commentText.length}/400
                     </span>
                     <button
                       type="submit"
@@ -728,7 +730,7 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
                         </button>
                         {isOwner && !isCurrent && (
                           <button
-                            onClick={() => void handleRestoreVersion(ver.version)}
+                            onClick={() => setRestoreConfirmTarget(ver)}
                             disabled={restoringVersion !== null}
                             className="flex items-center gap-1 px-2.5 py-1 rounded bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold transition disabled:opacity-40"
                           >
@@ -749,6 +751,100 @@ export const SongPageView: React.FC<SongPageViewProps> = ({
           )}
         </section>
       </div>
+
+      {/* Rich Restore Version Confirmation Modal */}
+      {restoreConfirmTarget && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (restoringVersion === null) setRestoreConfirmTarget(null);
+          }}
+        >
+          <div
+            className="w-full max-w-md bg-[#111114] border border-white/[0.11] rounded-xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-white/[0.07] flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-[#ff4d2e]/15 border border-[#ff4d2e]/30 flex items-center justify-center text-[#ff6f55] shrink-0">
+                  <RotateCcw className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-zinc-100">
+                    Confirmar restauração de versão
+                  </h3>
+                  <p className="text-[11px] text-zinc-400 mt-0.5">
+                    Restaurar <span className="font-mono text-zinc-200">v{restoreConfirmTarget.version}</span> como nova versão{' '}
+                    <span className="font-mono text-emerald-300">v{meta.version + 1}</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={restoringVersion !== null}
+                onClick={() => setRestoreConfirmTarget(null)}
+                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-3.5 text-xs">
+              <div className="rounded-lg bg-[#09090b] border border-white/[0.08] p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-zinc-100 truncate">
+                    {restoreConfirmTarget.title || meta.title}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-[#18181c] border border-white/[0.08] font-mono text-[10px] text-zinc-300 shrink-0">
+                    v{restoreConfirmTarget.version}
+                  </span>
+                </div>
+                <div className="text-[11px] text-zinc-400">
+                  {restoreConfirmTarget.artist || meta.artist} · {restoreConfirmTarget.noteCount} notas ·{' '}
+                  {restoreConfirmTarget.difficulty}
+                </div>
+                <div className="text-[11px] text-zinc-300 pt-1 border-t border-white/[0.06]">
+                  <span className="text-zinc-500">Alteração registrada:</span> {restoreConfirmTarget.changelog}
+                </div>
+                <div className="text-[10px] font-mono text-zinc-500">
+                  Salva em {formatDatePt(restoreConfirmTarget.createdAtMs)}
+                </div>
+              </div>
+
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2.5 flex items-start gap-2 text-[11px] text-emerald-200/90 leading-relaxed">
+                <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                <span>
+                  <b>Sem perda de dados:</b> o áudio original (.ogg) permanece travado e a versão atual (v{meta.version}) continua salva no histórico.
+                </span>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-white/[0.07] flex items-center justify-end gap-2 bg-[#0d0d10]">
+              <button
+                type="button"
+                disabled={restoringVersion !== null}
+                onClick={() => setRestoreConfirmTarget(null)}
+                className="px-3.5 py-1.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={restoringVersion !== null}
+                onClick={() => void handleConfirmRestoreVersion()}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition disabled:opacity-40"
+              >
+                {restoringVersion !== null ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                {restoringVersion !== null ? 'Restaurando...' : `Restaurar v${restoreConfirmTarget.version}`}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

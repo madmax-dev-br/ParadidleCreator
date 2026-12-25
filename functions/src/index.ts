@@ -68,7 +68,7 @@ const MAX_SONGS_PER_USER = 50;
 const MAX_VERSIONS_PER_SONG = 50;
 const PUBLISH_COOLDOWN_MS = 30 * 1000; // 30s between publishes
 const PUBLISH_HOURLY_LIMIT = 5;
-const PUBLISH_DAILY_LIMIT = 15;
+const PUBLISH_DAILY_LIMIT = 10; // Hard cap: 10 uploads/day per account (Web + MCP combined)
 const PUBLISH_IP_HOURLY_LIMIT = 10;
 const PUBLISH_DEDUP_TTL_MS = 10 * 60 * 1000; // 10 min duplicate-submit guard
 const MEDIA_UPLOAD_WINDOW_MS = 10 * 60 * 1000; // 10 min Storage upload ticket
@@ -99,9 +99,9 @@ const ALLOWED_SONG_AUDIO_FILES = new Set(['song.ogg', 'song.mp3', 'song.wav', 's
 const ALLOWED_DRUMS_AUDIO_FILES = new Set(['drums.ogg', 'drums.mp3']);
 const ALLOWED_PREVIEW_AUDIO_FILES = new Set(['preview.ogg']);
 const ALLOWED_MIDI_FILES = new Set(['original.mid']);
-const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
-const MAX_PREVIEW_BYTES = 5 * 1024 * 1024;
-const MAX_MIDI_BYTES = 2 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 20 * 1024 * 1024;
+const MAX_PREVIEW_BYTES = 3 * 1024 * 1024;
+const MAX_MIDI_BYTES = 1 * 1024 * 1024;
 
 interface MediaSlotInput {
   fileName: string;
@@ -185,7 +185,7 @@ function isExpectedStorageDownloadUrl(songId: string, fileName: string, url: str
 
 function sanitizeChangelog(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
-  const clean = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 240);
+  const clean = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, 200);
   return clean || fallback;
 }
 
@@ -220,7 +220,7 @@ export const publishSong = onCall(CALLABLE_OPTS, async (request) => {
   );
   const duration = Math.max(
     1,
-    Math.min(3600, Number(Math.max(meta.duration, chart.lastNoteTime + 1).toFixed(2))),
+    Math.min(720, Number(Math.max(meta.duration, chart.lastNoteTime + 1).toFixed(2))),
   );
 
   // 2) Enforce multi-tier rate limits BEFORE external Vision API calls or Firestore writes
@@ -867,8 +867,8 @@ export const addComment = onCall(CALLABLE_OPTS, async (request) => {
     throw new HttpsError('invalid-argument', 'Escreva um comentário antes de enviar.');
   }
   const cleanText = payload.text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
-  if (cleanText.length < 2 || cleanText.length > 500) {
-    throw new HttpsError('invalid-argument', 'O comentário deve ter entre 2 e 500 caracteres.');
+  if (cleanText.length < 2 || cleanText.length > 400) {
+    throw new HttpsError('invalid-argument', 'O comentário deve ter entre 2 e 400 caracteres.');
   }
 
   // Bilingual profanity + URL blocker BEFORE consuming rate-limit budget
@@ -1183,13 +1183,13 @@ export const updateUserProfile = onCall(
     const payload = (request.data ?? {}) as Record<string, unknown>;
     const currentUser = await adminAuth.getUser(uid);
 
-    let nextDisplayName = (currentUser.displayName || currentUser.email?.split('@')[0] || 'Baterista').slice(0, 50);
+    let nextDisplayName = (currentUser.displayName || currentUser.email?.split('@')[0] || 'Baterista').slice(0, 40);
     if (typeof payload.displayName === 'string') {
       const cleaned = payload.displayName.trim();
-      if (cleaned.length < 2 || cleaned.length > 50) {
+      if (cleaned.length < 2 || cleaned.length > 40) {
         throw new HttpsError(
           'invalid-argument',
-          'O nick deve ter entre 2 e 50 caracteres.',
+          'O nick deve ter entre 2 e 40 caracteres.',
         );
       }
       assertCleanCommunityText(cleaned, 'nick');

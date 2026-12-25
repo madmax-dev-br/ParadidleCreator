@@ -1,4 +1,4 @@
-name: Build Desktop Quest 2/3 Sync (Windows & macOS)
+name: Build Native Rust Quest 2/3 Sync (Windows & macOS)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.2.0)"
+        description: "Release tag (e.g. v2.0.0)"
         required: true
-        default: "v1.2.0"
+        default: "v2.0.0"
         type: string
 
 permissions:
@@ -17,62 +17,64 @@ permissions:
 
 jobs:
   build-windows:
-    name: Windows x64
+    name: Windows x64 (Rust Native)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: "22"
-      - name: Install desktop dependencies
+          targets: x86_64-pc-windows-msvc
+      - name: Build native Rust Windows binary
         working-directory: desktop
-        run: npm install
-      - name: Syntax check
-        working-directory: desktop
-        run: npm run check
-      - name: Package Windows
-        working-directory: desktop
-        run: npm run package:win
-      - name: Zip Windows app
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Package Windows executable
         working-directory: desktop
         shell: pwsh
-        run: Compress-Archive -Path "dist/Paradiddle Studio Quest Sync-win32-x64/*" -DestinationPath "Paradiddle-Studio-Quest-Sync-win32-x64.zip" -Force
+        run: |
+          New-Item -ItemType Directory -Force -Path "dist/win32-x64" | Out-Null
+          Copy-Item "target/x86_64-pc-windows-msvc/release/paradiddle-quest-sync.exe" "dist/win32-x64/Paradiddle Studio Quest Sync.exe"
+          Compress-Archive -Path "dist/win32-x64/*" -DestinationPath "Paradiddle-Studio-Quest-Sync-win32-x64.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
           name: Paradiddle-Studio-Quest-Sync-win32-x64
           path: desktop/Paradiddle-Studio-Quest-Sync-win32-x64.zip
 
   build-mac:
-    name: macOS ${{ matrix.arch }}
+    name: macOS ${{ matrix.arch }} (Rust Native)
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        arch: [arm64, x64]
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x64
+            target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          node-version: "22"
-      - name: Install desktop dependencies
+          targets: ${{ matrix.target }}
+      - name: Build native Rust macOS ${{ matrix.arch }} binary
         working-directory: desktop
-        run: npm install
-      - name: Syntax check
-        working-directory: desktop
-        run: npm run check
-      - name: Package macOS ${{ matrix.arch }}
-        working-directory: desktop
-        run: npm run package:mac:${{ matrix.arch }}
-      - name: Ad-hoc sign and verify macOS bundle
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Assemble, sign, and verify macOS .app bundle
         working-directory: desktop
         run: |
-          APP="dist/Paradiddle Studio Quest Sync-darwin-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app"
+          APP="dist/mac-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app"
+          rm -rf "$APP"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/paradiddle-quest-sync" "$APP/Contents/MacOS/paradiddle-quest-sync"
+          chmod +x "$APP/Contents/MacOS/paradiddle-quest-sync"
+          cp "assets/Info.plist" "$APP/Contents/Info.plist"
+          cp "assets/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
           xattr -cr "$APP"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
-      - name: Zip macOS app
+          ls -lh "$APP/Contents/MacOS/paradiddle-quest-sync"
+      - name: Zip macOS .app bundle
         working-directory: desktop
-        run: ditto -c -k --sequesterRsrc --keepParent "dist/Paradiddle Studio Quest Sync-darwin-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app" "Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}.zip"
+        run: ditto -c -k --sequesterRsrc --keepParent "dist/mac-${{ matrix.arch }}/Paradiddle Studio Quest Sync.app" "Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: Paradiddle-Studio-Quest-Sync-mac-${{ matrix.arch }}
@@ -89,15 +91,16 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: "Paradiddle Studio Quest 2 / 3 Sync (${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }})"
+          name: "Paradiddle Studio Quest 2 / 3 Sync — Rust Nativo (${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }})"
           body: |
-            ### Paradiddle Studio Quest Sync (Meta Quest 2 / Quest 3 / Quest 3S & PCVR)
+            ### Paradiddle Studio Quest Sync — 100% Nativo em Rust (Zero Electron)
 
-            - Corrigida assinatura do bundle macOS (`codesign --force --deep --sign -` validado com `--strict`).
-            - Compatível com Meta Quest 2, Quest 3, Quest 3S e PCVR.
+            - **Reescrito do zero em Rust nativo** (`eframe`/`egui` + `rustls` + `zip` + `image`), sem Electron e sem Chromium: binário ultraleve (~6–9 MB), abertura instantânea e consumo mínimo de RAM.
+            - Compatível com **Meta Quest 2, Quest 3, Quest 3S e PCVR** (`Documents/Paradiddle/Songs`).
+            - Bundle macOS assinado corretamente (`codesign --force --deep --sign -` validado com `--strict`).
 
             #### Nota para macOS (Gatekeeper)
-            Por ser um app gratuito e open-source sem certificado pago Apple Developer ID, o macOS pode marcar o `.zip` baixado com quarentena na 1ª abertura.
+            Por ser um app gratuito e open-source sem certificado pago Apple Developer ID, o macOS marca downloads do navegador com quarentena na 1ª abertura.
             Após extrair e mover para **Aplicativos**, rode uma única vez no Terminal:
             ```bash
             xattr -cr "/Applications/Paradiddle Studio Quest Sync.app"

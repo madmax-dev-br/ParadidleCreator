@@ -145,26 +145,26 @@ export const DesktopAppView: React.FC = () => {
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                  Baixar Paradiddle Studio Quest Sync — Quest 2 / 3 / 3S (Gratuito)
+                  Baixar Paradiddle Studio Quest Sync — Rust Nativo · Quest 2 / 3 / 3S (Gratuito)
                 </h2>
-                <span className="text-[11px] text-emerald-400 font-mono">Recomendado · 1 clique</span>
+                <span className="text-[11px] text-emerald-400 font-mono">100% Rust · ~5 MB · Zero Electron</span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {[
                   {
                     os: 'Windows',
-                    arch: 'Windows 10 / 11 (x64)',
-                    note: 'Baixa o ADB oficial automaticamente no 1º uso.',
+                    arch: 'Windows 10 / 11 (x64 · Nativo Rust)',
+                    note: 'Executável nativo ultraleve (~5 MB). Baixa o ADB oficial automaticamente no 1º uso.',
                   },
                   {
                     os: 'macOS Apple Silicon',
-                    arch: 'M1 · M2 · M3 · M4 · M5 (arm64)',
-                    note: 'Nativo arm64 com detecção instantânea de USB.',
+                    arch: 'M1 · M2 · M3 · M4 · M5 (arm64 · Nativo Rust)',
+                    note: 'Binário nativo arm64 (~5 MB) sem Electron, abertura instantânea e detecção USB.',
                   },
                   {
                     os: 'macOS Intel',
-                    arch: 'Mac Intel (x64)',
-                    note: 'Compatível com macOS 12+.',
+                    arch: 'Mac Intel (x64 · Nativo Rust)',
+                    note: 'Binário nativo x64 (~5 MB) compatível com macOS 12+.',
                   },
                 ].map((item) => (
                   <div

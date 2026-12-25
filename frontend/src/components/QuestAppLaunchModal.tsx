@@ -83,7 +83,7 @@ export const QuestAppLaunchModal: React.FC<QuestAppLaunchModalProps> = ({
               Para que serve o App Quest Sync?
             </div>
             <p className="text-xs text-zinc-300 leading-relaxed">
-              É o aplicativo gratuito oficial do <b>Paradiddle Studio</b> para <b>Windows e macOS</b> que envia
+              É o aplicativo nativo em Rust (leve e gratuito, sem Electron) do <b>Paradiddle Studio</b> para <b>Windows e macOS</b> que envia
               partituras da comunidade direto para o seu <b>Meta Quest 2, Quest 3 ou Quest 3S</b> pelo cabo USB — sem terminal e sem precisar copiar pastas manualmente.
             </p>
 

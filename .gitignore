@@ -13,6 +13,7 @@ backend/__pycache__/
 *.egg-info/
 desktop/node_modules/
 desktop/dist/
+desktop/target/
 desktop/*.zip
 functions/node_modules/
 functions/lib/

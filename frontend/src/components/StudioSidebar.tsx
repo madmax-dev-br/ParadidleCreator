@@ -628,33 +628,21 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                 </div>
 
                 <div className="space-y-2 pt-1">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleApplyAiOptions(localOpts)}
-                      disabled={retranscribing}
-                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] active:scale-[0.99] text-white font-semibold text-xs shadow-sm transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                        hasPendingAiChanges ? 'ring-1 ring-[#ff866e]/70' : ''
-                      }`}
-                    >
-                      {retranscribing ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      )}
-                      <span>{retranscribing ? 'Recalculando...' : 'Aplicar e Re-detectar'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleResetAiDefaults()}
-                      disabled={retranscribing || !isModifiedFromDefault}
-                      className="inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 hover:text-white text-xs font-medium transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0"
-                      title="Voltar parâmetros para os valores padrão"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleApplyAiOptions(localOpts)}
+                    disabled={retranscribing}
+                    className={`w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] active:scale-[0.99] text-white font-semibold text-xs shadow-sm transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                      hasPendingAiChanges ? 'ring-1 ring-[#ff866e]/70' : ''
+                    }`}
+                  >
+                    {retranscribing ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                    <span>{retranscribing ? 'Recalculando...' : 'Aplicar e Re-detectar'}</span>
+                  </button>
 
                   {aiFeedback && (
                     <div

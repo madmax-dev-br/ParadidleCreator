@@ -1013,32 +1013,57 @@ export default function App() {
     [persistProjectIfRemote],
   );
 
-  const handleRetranscribe = async (options: TranscriptionOptions) => {
+  const handleRetranscribe = async (
+    options: TranscriptionOptions,
+  ): Promise<{ ok: boolean; noteCount?: number; error?: string }> => {
     setRetranscribing(true);
+    const clonedOptions: TranscriptionOptions = {
+      ...options,
+      thresholds: { ...options.thresholds },
+    };
     try {
+      // Allow UI spinner frame to paint before synchronous ONNX activation re-decoding
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+
       // Instant client-side neural re-decoding when transcribed via ADTOF ONNX in browser!
       if (hasBrowserActivations(project.project_id)) {
-        const decoded = retranscribeBrowserProject(project.project_id, options);
+        const decoded = retranscribeBrowserProject(
+          project.project_id,
+          clonedOptions,
+          project.metadata.bpm,
+        );
         if (decoded) {
           setProject((prev) => ({
             ...prev,
             events: decoded.events,
             stats: decoded.stats,
             bpm_events: decoded.bpmEvents,
-            options,
+            options: clonedOptions,
           }));
+          return { ok: true, noteCount: decoded.events.length };
         }
-        return;
       }
+
+      if (!backendOnline) {
+        return {
+          ok: false,
+          error: 'Ativações neurais indisponíveis nesta sessão. Reimporte o MP3/WAV no Studio.',
+        };
+      }
+
       const res = await fetch(apiUrl(`/api/projects/${project.project_id}/retranscribe`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ options }),
+        body: JSON.stringify({ options: clonedOptions }),
       });
-      if (res.ok) {
-        const updated: ProjectData = await res.json();
-        setProject(updated);
+      if (!res.ok) {
+        return { ok: false, error: `Falha ao re-detectar no servidor (HTTP ${res.status}).` };
       }
+      const updated: ProjectData = await res.json();
+      setProject(updated);
+      return { ok: true, noteCount: updated.events.length };
+    } catch {
+      return { ok: false, error: 'Erro ao recalcular detecção da IA.' };
     } finally {
       setRetranscribing(false);
     }
@@ -1508,12 +1533,34 @@ export default function App() {
                 project.metadata.title.trim().toLowerCase() !== 'studio rock showcase' && (
                   <button
                     onClick={() => setExportOpen(true)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.12] text-zinc-100 text-[11px] font-medium transition"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.12] text-zinc-100 text-[11px] font-medium transition cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">Exportar</span>
                   </button>
                 )}
+
+              <button
+                onClick={handleRequestPublish}
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-[11px] font-semibold transition cursor-pointer"
+                title={
+                  isEditingOwnSong && editingSong
+                    ? `Salvar nova versão v${editingSong.version + 1}`
+                    : 'Publicar música na comunidade'
+                }
+              >
+                {isEditingOwnSong && editingSong ? (
+                  <>
+                    <History className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Salvar v{editingSong.version + 1}</span>
+                  </>
+                ) : (
+                  <>
+                    <Globe className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Publicar</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
 
@@ -1733,6 +1780,7 @@ export default function App() {
         activeDifficulty={difficulty}
         editingSong={editingSong}
         includeChartOnEdit={editIncludesChart}
+        onSaveDraftMetadata={handleUpdateMetadata}
         onRequireAuth={() => {
           setPublishOpen(false);
           setPendingPublishAfterAuth(true);

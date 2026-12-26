@@ -528,8 +528,13 @@ export function hasBrowserActivations(projectId: string): boolean {
 export function decodeBrowserActivations(
   cache: CachedBrowserActivations,
   options: TranscriptionOptions,
+  bpmOverride?: number,
 ): { events: DrumHit[]; stats: Record<string, number>; bpmEvents: BpmPoint[] } {
-  const { activations, numFrames, mono44k, bpm } = cache;
+  const { activations, numFrames, mono44k } = cache;
+  const bpm =
+    typeof bpmOverride === 'number' && Number.isFinite(bpmOverride) && bpmOverride >= 40 && bpmOverride <= 300
+      ? bpmOverride
+      : cache.bpm;
   const minGapSec = Math.max(0.025, (options.min_gap_ms || 42) / 1000);
 
   // ADTOF LABELS_5 order: [0: Kick, 1: Snare, 2: Toms, 3: HiHat, 4: Cymbals]
@@ -706,10 +711,11 @@ export function decodeBrowserActivations(
 export function retranscribeBrowserProject(
   projectId: string,
   options: TranscriptionOptions,
+  bpmOverride?: number,
 ): { events: DrumHit[]; stats: Record<string, number>; bpmEvents: BpmPoint[] } | null {
   const cache = browserActivationsCache.get(projectId);
   if (!cache) return null;
-  return decodeBrowserActivations(cache, options);
+  return decodeBrowserActivations(cache, options, bpmOverride);
 }
 
 /**

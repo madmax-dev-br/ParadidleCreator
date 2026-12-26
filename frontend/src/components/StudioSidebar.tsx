@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   Download,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -14,8 +16,14 @@ import {
   SongMetadata,
   TranscriptionOptions,
 } from '../types/paradiddle';
-import { DRUM_PIECES } from '../utils/drumKitConfig';
+import { DEFAULT_TRANSCRIPTION_OPTIONS, DRUM_PIECES } from '../utils/drumKitConfig';
 import { HelpTooltip } from './HelpTooltip';
+
+export interface RetranscribeResult {
+  ok: boolean;
+  noteCount?: number;
+  error?: string;
+}
 
 interface StudioSidebarProps {
   project: ProjectData;
@@ -25,13 +33,36 @@ interface StudioSidebarProps {
   kitLoaded: boolean;
   onChangeKitPreset: (preset: DrumKitPreset) => void;
   onUpdateMetadata: (patch: Partial<SongMetadata>) => void;
-  onRetranscribe: (options: TranscriptionOptions) => Promise<void>;
+  onRetranscribe: (options: TranscriptionOptions) => Promise<RetranscribeResult>;
   retranscribing: boolean;
   midiDevices: string[];
   midiTracks: MidiTrackInfo[];
   onSwitchMidiTrack: (trackIndex: number) => void;
   backendOnline: boolean;
   backendDevice: string;
+}
+
+function cloneTranscriptionOptions(opts: TranscriptionOptions): TranscriptionOptions {
+  return {
+    ...opts,
+    thresholds: { ...opts.thresholds },
+  };
+}
+
+function areTranscriptionOptionsEqual(a: TranscriptionOptions, b: TranscriptionOptions): boolean {
+  const eps = 1e-4;
+  return (
+    Math.abs(a.thresholds.kick - b.thresholds.kick) < eps &&
+    Math.abs(a.thresholds.snare - b.thresholds.snare) < eps &&
+    Math.abs(a.thresholds.toms - b.thresholds.toms) < eps &&
+    Math.abs(a.thresholds.hihat - b.thresholds.hihat) < eps &&
+    Math.abs(a.thresholds.cymbals - b.thresholds.cymbals) < eps &&
+    a.quantize_subdivision === b.quantize_subdivision &&
+    Math.abs((a.quantize_strength ?? 0.65) - (b.quantize_strength ?? 0.65)) < eps &&
+    a.split_toms === b.split_toms &&
+    a.split_cymbals === b.split_cymbals &&
+    a.detect_open_hihat === b.detect_open_hihat
+  );
 }
 
 type InspectorTab = 'mixer' | 'ai' | 'kit';
@@ -53,11 +84,63 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
   backendDevice,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('mixer');
-  const [localOpts, setLocalOpts] = useState<TranscriptionOptions>(project.options);
+  const [localOpts, setLocalOpts] = useState<TranscriptionOptions>(() =>
+    cloneTranscriptionOptions(project.options),
+  );
+  const [aiFeedback, setAiFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
 
-  React.useEffect(() => {
-    setLocalOpts(project.options);
+  useEffect(() => {
+    setLocalOpts(cloneTranscriptionOptions(project.options));
   }, [project.project_id, project.options]);
+
+  useEffect(() => {
+    setAiFeedback(null);
+  }, [project.project_id]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
+  const showAiFeedback = (kind: 'ok' | 'err', text: string) => {
+    setAiFeedback({ kind, text });
+    if (feedbackTimerRef.current !== null) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setAiFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 3500);
+  };
+
+  const isModifiedFromDefault = !areTranscriptionOptionsEqual(localOpts, DEFAULT_TRANSCRIPTION_OPTIONS);
+  const hasPendingAiChanges = !areTranscriptionOptionsEqual(localOpts, project.options);
+
+  const handleApplyAiOptions = async (optsToApply: TranscriptionOptions, prefix = 'Re-detectado') => {
+    const prevCount = project.events.length;
+    const res = await onRetranscribe(cloneTranscriptionOptions(optsToApply));
+    if (res.ok) {
+      const nextCount = res.noteCount ?? prevCount;
+      const diff = nextCount - prevCount;
+      const deltaStr = diff === 0 ? '' : diff > 0 ? ` (+${diff})` : ` (${diff})`;
+      showAiFeedback('ok', `${prefix}: ${nextCount} notas${deltaStr}`);
+    } else if (res.error) {
+      showAiFeedback('err', res.error);
+    }
+  };
+
+  const handleResetAiDefaults = async () => {
+    const resetOpts: TranscriptionOptions = {
+      ...cloneTranscriptionOptions(DEFAULT_TRANSCRIPTION_OPTIONS),
+      model: localOpts.model,
+    };
+    setLocalOpts(resetOpts);
+    if (!areTranscriptionOptionsEqual(project.options, resetOpts)) {
+      await handleApplyAiOptions(resetOpts, 'Padrões restaurados');
+    } else {
+      showAiFeedback('ok', 'Parâmetros restaurados para o padrão');
+    }
+  };
 
   const hasStems = Boolean(project.stems?.song || project.stems?.drums);
 
@@ -404,7 +487,7 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
           <>
             {project.has_activations ? (
               <section className="p-3.5 space-y-3.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                     <span>Threshold ADTOF</span>
                     <HelpTooltip
@@ -412,6 +495,18 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                       text="Controla o quão forte um som precisa ser para virar nota. Valores menores detectam ghost notes e batidas sutis; valores maiores removem notas falsas e deixam apenas ataques fortes."
                     />
                   </span>
+                  {isModifiedFromDefault && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetAiDefaults()}
+                      disabled={retranscribing}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-[10px] font-medium text-zinc-300 hover:text-white transition cursor-pointer disabled:opacity-40"
+                      title="Restaurar parâmetros padrão de detecção da IA"
+                    >
+                      <RotateCcw className="w-2.5 h-2.5" />
+                      Resetar
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-3">
@@ -532,18 +627,48 @@ export const StudioSidebar: React.FC<StudioSidebarProps> = ({
                   </label>
                 </div>
 
-                <button
-                  onClick={() => void onRetranscribe(localOpts)}
-                  disabled={retranscribing}
-                  className="w-full flex items-center justify-center gap-1.5 py-2 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-semibold text-xs disabled:opacity-40 transition"
-                >
-                  {retranscribing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3.5 h-3.5" />
+                <div className="space-y-2 pt-1">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyAiOptions(localOpts)}
+                      disabled={retranscribing}
+                      className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-md bg-[#ff4d2e] hover:bg-[#ff5e42] active:scale-[0.99] text-white font-semibold text-xs shadow-sm transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        hasPendingAiChanges ? 'ring-1 ring-[#ff866e]/70' : ''
+                      }`}
+                    >
+                      {retranscribing ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      )}
+                      <span>{retranscribing ? 'Recalculando...' : 'Aplicar e Re-detectar'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleResetAiDefaults()}
+                      disabled={retranscribing || !isModifiedFromDefault}
+                      className="inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-md bg-[#18181c] hover:bg-[#222228] border border-white/[0.1] text-zinc-200 hover:text-white text-xs font-medium transition cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed shrink-0"
+                      title="Voltar parâmetros para os valores padrão"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {aiFeedback && (
+                    <div
+                      className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[11px] ${
+                        aiFeedback.kind === 'ok'
+                          ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300'
+                          : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                      }`}
+                    >
+                      {aiFeedback.kind === 'ok' && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      <span className="leading-snug">{aiFeedback.text}</span>
+                    </div>
                   )}
-                  {retranscribing ? 'Recalculando...' : 'Aplicar e Re-detectar'}
-                </button>
+                </div>
               </section>
             ) : (
               <section className="p-3.5 text-[11px] text-zinc-500">

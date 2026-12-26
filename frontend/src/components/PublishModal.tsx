@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Clock,
@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { BpmPoint, DifficultyName, DrumHit, ProjectData } from '../types/paradiddle';
+import { BpmPoint, DifficultyName, DrumHit, ProjectData, SongMetadata } from '../types/paradiddle';
 import { User } from '../firebase/config';
 import {
   ALL_DIFFICULTIES,
@@ -38,6 +38,7 @@ import {
   MAX_STORAGE_AUDIO_BYTES,
   MAX_STORAGE_MIDI_BYTES,
   MAX_TEXT_LIMITS,
+  setProjectMedia,
 } from '../utils/localMediaStore';
 import { apiUrl } from '../utils/apiBase';
 
@@ -51,9 +52,40 @@ interface PublishModalProps {
   editingSong?: CommunitySongMeta | null;
   /** True when editing directly from Studio 3D so updated notes/bpmEvents are included in the new version */
   includeChartOnEdit?: boolean;
+  /** Syncs non-demo Studio metadata when the user closes the modal without publishing */
+  onSaveDraftMetadata?: (patch: Partial<SongMetadata>) => void;
   onRequireAuth: () => void;
   onPublished: (songId: string, newVersion?: number) => void;
 }
+
+interface PublishDraftState {
+  title: string;
+  artist: string;
+  album: string;
+  genre: string;
+  selectedDifficulties: DifficultyName[];
+  complexity: number;
+  bpm: number;
+  description: string;
+  youtubeUrl: string;
+  youtubeOffsetMs: number;
+  coverDataUrl: string;
+  coverSourceFile: File | null;
+  changelog: string;
+  customEvents: DrumHit[] | null;
+  customDuration: number | null;
+  customBpmEvents: BpmPoint[] | null;
+  customChartLabel: string | null;
+  attachedAudioFile: File | null;
+  attachedMidiFile: File | null;
+  includeProjectAudio: boolean;
+  includeProjectMidi: boolean;
+  baseProjectTitle: string;
+  baseProjectArtist: string;
+  baseProjectBpm: number;
+}
+
+const publishDraftsMap = new Map<string, PublishDraftState>();
 
 function isBuiltInDemoProject(project: ProjectData): boolean {
   const titleLower = (project.metadata.title || '').trim().toLowerCase();
@@ -72,11 +104,17 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   activeDifficulty,
   editingSong = null,
   includeChartOnEdit = true,
+  onSaveDraftMetadata,
   onRequireAuth,
   onPublished,
 }) => {
   const isEditing = Boolean(editingSong);
   const isDemoProject = !isEditing && isBuiltInDemoProject(project);
+  const draftKey = editingSong
+    ? `edit:${editingSong.id}`
+    : isDemoProject
+      ? 'create:blank_demo'
+      : `create:${project.project_id}`;
 
   const [title, setTitle] = useState(isDemoProject ? '' : project.metadata.title);
   const [artist, setArtist] = useState(isDemoProject ? '' : project.metadata.artist);
@@ -115,63 +153,109 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const localMedia = isDemoProject ? undefined : getProjectMedia(project.project_id);
   const hasProjectAudio = !isDemoProject && Boolean(localMedia?.songBlob || project.stems?.song || project.stems?.drums);
   const hasProjectMidi = !isDemoProject && Boolean(localMedia?.midiBlob || project.stems?.midi);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!isOpen) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    if (initializedKeyRef.current === draftKey) return;
+    initializedKeyRef.current = draftKey;
+
     if (isOpen) {
-      if (editingSong) {
-        setTitle(editingSong.title || '');
-        setArtist(editingSong.artist || '');
-        setAlbum(editingSong.album || '');
-        setGenre(editingSong.genre || 'Rock');
+      const savedDraft = publishDraftsMap.get(draftKey);
+      if (savedDraft) {
+        const useProjectTitle =
+          !editingSong && !isDemoProject && project.metadata.title !== savedDraft.baseProjectTitle;
+        const useProjectArtist =
+          !editingSong && !isDemoProject && project.metadata.artist !== savedDraft.baseProjectArtist;
+        const useProjectBpm =
+          !editingSong &&
+          !isDemoProject &&
+          Math.round(project.metadata.bpm || 120) !== savedDraft.baseProjectBpm;
+
+        setTitle(useProjectTitle ? project.metadata.title || '' : savedDraft.title);
+        setArtist(useProjectArtist ? project.metadata.artist || '' : savedDraft.artist);
+        setAlbum(savedDraft.album);
+        setGenre(savedDraft.genre);
         setSelectedDifficulties(
-          editingSong.difficulties && editingSong.difficulties.length > 0
-            ? [...editingSong.difficulties]
+          savedDraft.selectedDifficulties.length > 0
+            ? [...savedDraft.selectedDifficulties]
             : [...ALL_DIFFICULTIES],
         );
-        setComplexity(editingSong.complexity || 3);
-        setBpm(Math.round((includeChartOnEdit ? project.metadata.bpm : editingSong.bpm) || 120));
-        setDescription(editingSong.description || '');
-        setYoutubeUrl(editingSong.youtubeUrl || '');
-        setYoutubeOffsetMs(editingSong.youtubeOffsetMs || 0);
-        setCoverDataUrl(editingSong.coverDataUrl || '');
-        setChangelog('');
-      } else if (isDemoProject) {
-        setTitle('');
-        setArtist('');
-        setAlbum('');
-        setGenre('Rock');
-        setBpm(120);
-        setComplexity(3);
-        setSelectedDifficulties([...ALL_DIFFICULTIES]);
-        setDescription('');
-        setYoutubeUrl('');
-        setYoutubeOffsetMs(0);
-        setCoverDataUrl('');
-        setChangelog('');
+        setComplexity(savedDraft.complexity);
+        setBpm(useProjectBpm ? Math.round(project.metadata.bpm || 120) : savedDraft.bpm);
+        setDescription(savedDraft.description);
+        setYoutubeUrl(savedDraft.youtubeUrl);
+        setYoutubeOffsetMs(savedDraft.youtubeOffsetMs);
+        setCoverDataUrl(savedDraft.coverDataUrl);
+        setCoverSourceFile(savedDraft.coverSourceFile);
+        setChangelog(savedDraft.changelog);
+        setCustomEvents(savedDraft.customEvents);
+        setCustomDuration(savedDraft.customDuration);
+        setCustomBpmEvents(savedDraft.customBpmEvents);
+        setCustomChartLabel(savedDraft.customChartLabel);
+        setAttachedAudioFile(savedDraft.attachedAudioFile);
+        setAttachedMidiFile(savedDraft.attachedMidiFile);
+        setIncludeProjectAudio(savedDraft.includeProjectAudio);
+        setIncludeProjectMidi(savedDraft.includeProjectMidi);
       } else {
-        setTitle(project.metadata.title || '');
-        setArtist(project.metadata.artist || '');
-        setAlbum('');
-        setGenre('Rock');
-        setBpm(Math.round(project.metadata.bpm || 120));
-        setComplexity(project.metadata.complexity || 3);
-        setSelectedDifficulties([...ALL_DIFFICULTIES]);
-        setDescription(project.metadata.description || '');
-        setYoutubeUrl(project.metadata.youtube_url || '');
-        setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
-        setCoverDataUrl(localMedia?.coverDataUrl || '');
-        setChangelog('');
+        if (editingSong) {
+          setTitle(editingSong.title || '');
+          setArtist(editingSong.artist || '');
+          setAlbum(editingSong.album || '');
+          setGenre(editingSong.genre || 'Rock');
+          setSelectedDifficulties(
+            editingSong.difficulties && editingSong.difficulties.length > 0
+              ? [...editingSong.difficulties]
+              : [...ALL_DIFFICULTIES],
+          );
+          setComplexity(editingSong.complexity || 3);
+          setBpm(Math.round((includeChartOnEdit ? project.metadata.bpm : editingSong.bpm) || 120));
+          setDescription(editingSong.description || '');
+          setYoutubeUrl(editingSong.youtubeUrl || '');
+          setYoutubeOffsetMs(editingSong.youtubeOffsetMs || 0);
+          setCoverDataUrl(editingSong.coverDataUrl || '');
+          setChangelog('');
+        } else if (isDemoProject) {
+          setTitle('');
+          setArtist('');
+          setAlbum('');
+          setGenre('Rock');
+          setBpm(120);
+          setComplexity(3);
+          setSelectedDifficulties([...ALL_DIFFICULTIES]);
+          setDescription('');
+          setYoutubeUrl('');
+          setYoutubeOffsetMs(0);
+          setCoverDataUrl('');
+          setChangelog('');
+        } else {
+          setTitle(project.metadata.title || '');
+          setArtist(project.metadata.artist || '');
+          setAlbum('');
+          setGenre('Rock');
+          setBpm(Math.round(project.metadata.bpm || 120));
+          setComplexity(project.metadata.complexity || 3);
+          setSelectedDifficulties([...ALL_DIFFICULTIES]);
+          setDescription(project.metadata.description || '');
+          setYoutubeUrl(project.metadata.youtube_url || '');
+          setYoutubeOffsetMs(project.metadata.youtube_offset_ms || 0);
+          setCoverDataUrl(localMedia?.coverDataUrl || '');
+          setChangelog('');
+        }
+        setCustomEvents(null);
+        setCustomDuration(null);
+        setCustomBpmEvents(null);
+        setCustomChartLabel(null);
+        setCoverSourceFile(null);
+        setAttachedAudioFile(null);
+        setAttachedMidiFile(null);
+        setIncludeProjectAudio(true);
+        setIncludeProjectMidi(true);
       }
-      setCustomEvents(null);
-      setCustomDuration(null);
-      setCustomBpmEvents(null);
-      setCustomChartLabel(null);
       setCoverCropFile(null);
-      setCoverSourceFile(null);
-      setAttachedAudioFile(null);
-      setAttachedMidiFile(null);
-      setIncludeProjectAudio(true);
-      setIncludeProjectMidi(true);
       setUploadProgress(null);
       setError(null);
       setPublishedId(null);
@@ -189,7 +273,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         setCooldownSec(0);
       }
     }
-  }, [isOpen, project, activeDifficulty, user, editingSong, includeChartOnEdit]);
+  }, [isOpen, draftKey, project, activeDifficulty, user, editingSong, includeChartOnEdit]);
 
   useEffect(() => {
     if (!isOpen || cooldownSec <= 0) return;
@@ -200,6 +284,60 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   }, [isOpen, cooldownSec]);
 
   if (!isOpen) return null;
+
+  const persistDraftNow = () => {
+    if (publishedId) return;
+    const syncedTitle = !isEditing && !isDemoProject ? title.trim() || project.metadata.title : project.metadata.title;
+    const syncedArtist =
+      !isEditing && !isDemoProject ? artist.trim() || project.metadata.artist : project.metadata.artist;
+    const syncedBpm =
+      !isEditing && !isDemoProject ? Number(bpm) || Math.round(project.metadata.bpm || 120) : Math.round(project.metadata.bpm || 120);
+
+    publishDraftsMap.set(draftKey, {
+      title,
+      artist,
+      album,
+      genre,
+      selectedDifficulties: [...selectedDifficulties],
+      complexity,
+      bpm: Number(bpm) || 120,
+      description,
+      youtubeUrl,
+      youtubeOffsetMs: Number(youtubeOffsetMs) || 0,
+      coverDataUrl,
+      coverSourceFile,
+      changelog,
+      customEvents,
+      customDuration,
+      customBpmEvents,
+      customChartLabel,
+      attachedAudioFile,
+      attachedMidiFile,
+      includeProjectAudio,
+      includeProjectMidi,
+      baseProjectTitle: syncedTitle,
+      baseProjectArtist: syncedArtist,
+      baseProjectBpm: syncedBpm,
+    });
+
+    if (!isEditing && !isDemoProject) {
+      onSaveDraftMetadata?.({
+        title: syncedTitle,
+        artist: syncedArtist,
+        bpm: syncedBpm,
+        complexity,
+        description,
+        youtube_url: youtubeUrl,
+        youtube_offset_ms: Number(youtubeOffsetMs) || 0,
+      });
+      setProjectMedia(project.project_id, { coverDataUrl });
+    }
+  };
+
+  const handleClose = () => {
+    persistDraftNow();
+    onClose();
+  };
 
   const isDemoBlocked = isDemoProject && !customEvents;
   const eventsToPublish = customEvents ?? (isDemoProject ? [] : project.events);
@@ -362,6 +500,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
+      persistDraftNow();
       onRequireAuth();
       return;
     }
@@ -428,6 +567,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             : {}),
         });
         setUploadProgress({ pct: 100, label: `Versão v${res.version} salva!` });
+        publishDraftsMap.delete(draftKey);
         setPublishedId(editingSong.id);
         setPublishedVersion(res.version);
         onPublished(editingSong.id, res.version);
@@ -465,6 +605,7 @@ export const PublishModal: React.FC<PublishModalProps> = ({
         },
         (pct, label) => setUploadProgress({ pct, label }),
       );
+      publishDraftsMap.delete(draftKey);
       setPublishedId(newId);
       setPublishedVersion(1);
       onPublished(newId, 1);
@@ -525,9 +666,11 @@ export const PublishModal: React.FC<PublishModalProps> = ({
             </p>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleClose}
             disabled={publishing}
             className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-35"
+            title="Fechar (mantém suas alterações salvas)"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1002,11 +1145,12 @@ export const PublishModal: React.FC<PublishModalProps> = ({
               <div className="flex gap-2">
                 <button
                   type="button"
-                  onClick={onClose}
+                  onClick={handleClose}
                   disabled={publishing}
                   className="px-3.5 py-1.5 rounded-md text-xs text-zinc-400 hover:text-zinc-100 disabled:opacity-40"
+                  title="Fecha a janela mantendo suas alterações salvas"
                 >
-                  Cancelar
+                  Fechar
                 </button>
                 <button
                   type="submit"

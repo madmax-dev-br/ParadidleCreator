@@ -1182,29 +1182,6 @@ export default function App() {
             </button>
           </div>
 
-          {/* Primary Publish / Save Version Action */}
-          <div className="p-2.5 border-b border-white/[0.06]">
-            <button
-              onClick={handleRequestPublish}
-              title={isEditingOwnSong && editingSong ? `Salvar v${editingSong.version + 1}` : 'Publicar música'}
-              className={`w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition ${
-                sidebarCollapsed ? 'px-0' : 'px-3'
-              }`}
-            >
-              {isEditingOwnSong && editingSong ? (
-                <>
-                  <History className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span>Salvar v{editingSong.version + 1}</span>}
-                </>
-              ) : (
-                <>
-                  <Globe className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span>Publicar música</span>}
-                </>
-              )}
-            </button>
-          </div>
-
           {/* Sidebar Menu Items */}
           <nav className="p-2 space-y-1">
             {(
@@ -1347,6 +1324,7 @@ export default function App() {
             user={user}
             onOpenSongPage={handleOpenSongPage}
             onSendToQuestApp={handleSendToQuestApp}
+            onRequestPublish={handleRequestPublish}
             refreshToken={communityRefreshToken}
           />
         )

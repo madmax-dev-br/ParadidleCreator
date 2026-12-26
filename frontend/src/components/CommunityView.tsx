@@ -3,6 +3,7 @@ import {
   Disc3,
   Download,
   FileAudio,
+  Globe,
   Headphones,
   Loader2,
   MessageSquare,
@@ -24,6 +25,7 @@ interface CommunityViewProps {
   user: User | null;
   onOpenSongPage: (song: CommunitySongMeta, initialTab?: 'comments' | 'versions') => void;
   onSendToQuestApp: (song: CommunitySongMeta) => void;
+  onRequestPublish: () => void;
   refreshToken: number;
 }
 
@@ -47,6 +49,7 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
   user,
   onOpenSongPage,
   onSendToQuestApp,
+  onRequestPublish,
   refreshToken,
 }) => {
   const [songs, setSongs] = useState<CommunitySongMeta[]>([]);
@@ -134,17 +137,28 @@ export const CommunityView: React.FC<CommunityViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-4 text-[11px] font-mono text-zinc-500 shrink-0">
-            <div>
-              <span className="text-zinc-200 font-semibold">{songs.length}</span>{' '}
-              {songs.length === 1 ? 'música' : 'músicas'}
-            </div>
-            <span className="text-zinc-700">·</span>
-            <div>
-              <span className="text-zinc-200 font-semibold">
-                {songs.reduce((acc, s) => acc + (s.downloads || 0), 0)}
-              </span>{' '}
-              downloads
+          <div className="flex flex-col sm:items-end gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onRequestPublish}
+              className="inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-[#ff4d2e] hover:bg-[#ff5e42] text-white text-xs font-semibold transition cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Publicar música</span>
+            </button>
+
+            <div className="flex items-center gap-4 text-[11px] font-mono text-zinc-500">
+              <div>
+                <span className="text-zinc-200 font-semibold">{songs.length}</span>{' '}
+                {songs.length === 1 ? 'música' : 'músicas'}
+              </div>
+              <span className="text-zinc-700">·</span>
+              <div>
+                <span className="text-zinc-200 font-semibold">
+                  {songs.reduce((acc, s) => acc + (s.downloads || 0), 0)}
+                </span>{' '}
+                downloads
+              </div>
             </div>
           </div>
         </section>
